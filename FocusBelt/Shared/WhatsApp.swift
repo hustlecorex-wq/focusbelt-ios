@@ -1,0 +1,246 @@
+import Foundation
+import ManagedSettings
+
+/// The WhatsApp gate: the same rules as the Android Focus Belt (MindfulGateHandler) and the PC's
+/// Focus Guard (gate.js). WhatsApp stays locked. To open it you breathe, say who it is for and
+/// why, an AI checks the reason, and it opens for 10 minutes. Five opens a day, shut before 08:00,
+/// the same reason works twice a day at most. An emergency door works any time: no AI, a one
+/// minute wait, three minutes open, twice a day.
+struct WAPerson: Codable, Hashable, Identifiable {
+    var name: String
+    /// International number, digits only (420777123456). What whatsapp://send?phone= wants.
+    var phone: String
+    var id: String { phone }
+
+    /// "+420 777 123 456", "00420...", "777 123 456" all become digits with a country code.
+    /// A number without one gets the phone's own country code.
+    static func normPhone(_ raw: String, region: String? = Locale.current.region?.identifier) -> String {
+        let t = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let digits = t.filter(\.isASCII).filter(\.isNumber)
+        if t.hasPrefix("+") { return digits }
+        if digits.hasPrefix("00") { return String(digits.dropFirst(2)) }
+        guard !digits.isEmpty else { return "" }
+        let local = digits.hasPrefix("0") ? String(digits.dropFirst()) : digits
+        return (callingCode[region ?? "CZ"] ?? "420") + local
+    }
+
+    private static let callingCode: [String: String] = [
+        "CZ": "420", "SK": "421", "NL": "31", "BE": "32", "DE": "49", "AT": "43", "PL": "48",
+        "GB": "44", "IE": "353", "FR": "33", "ES": "34", "IT": "39", "US": "1", "CA": "1",
+    ]
+}
+
+/// One line of the gate's history: an open, an emergency, or a refused reason.
+struct WAEntry: Codable, Hashable {
+    var at: Date
+    var who: String
+    var reason: String
+    /// open, emergency, refused
+    var kind: String
+    /// True when the AI could not be reached and the reason went through unchecked.
+    var unchecked = false
+}
+
+struct WAGate: Codable, Equatable {
+    var on = false
+    var maxOpens = 5
+    /// Minutes after midnight before which nothing but the emergency door opens it. 0 = no lock.
+    var lockUntilMin = 480
+    var allowMin = 10
+    var people: [WAPerson] = []
+
+    var day = ""
+    var opens = 0
+    var emergencies = 0
+    var reasons: [String] = []
+    /// While set and in the future, WhatsApp is open.
+    var openUntil: Date?
+    var history: [WAEntry] = []
+
+    static let minWords = 5
+    static let maxSameReason = 2
+    static let maxEmergencies = 2
+    static let emergencyMin = 3
+    static let emergencyWait = 60
+
+    init() {}
+
+    // Every field optional on the way in, so a field added later never wipes saved ones.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let d = WAGate()
+        on = try c.decodeIfPresent(Bool.self, forKey: .on) ?? d.on
+        maxOpens = try c.decodeIfPresent(Int.self, forKey: .maxOpens) ?? d.maxOpens
+        lockUntilMin = try c.decodeIfPresent(Int.self, forKey: .lockUntilMin) ?? d.lockUntilMin
+        allowMin = try c.decodeIfPresent(Int.self, forKey: .allowMin) ?? d.allowMin
+        people = try c.decodeIfPresent([WAPerson].self, forKey: .people) ?? d.people
+        day = try c.decodeIfPresent(String.self, forKey: .day) ?? d.day
+        opens = try c.decodeIfPresent(Int.self, forKey: .opens) ?? d.opens
+        emergencies = try c.decodeIfPresent(Int.self, forKey: .emergencies) ?? d.emergencies
+        reasons = try c.decodeIfPresent([String].self, forKey: .reasons) ?? d.reasons
+        openUntil = try c.decodeIfPresent(Date.self, forKey: .openUntil)
+        history = try c.decodeIfPresent([WAEntry].self, forKey: .history) ?? d.history
+    }
+
+    // MARK: - The day
+
+    /// A new day starts with a full count.
+    mutating func roll(_ now: Date = Date()) {
+        let k = Stats.key(now)
+        guard day != k else { return }
+        day = k
+        opens = 0
+        emergencies = 0
+        reasons = []
+    }
+
+    func opensLeft(_ now: Date = Date()) -> Int {
+        var g = self
+        g.roll(now)
+        return max(0, g.maxOpens - g.opens)
+    }
+
+    func emergenciesLeft(_ now: Date = Date()) -> Int {
+        var g = self
+        g.roll(now)
+        return max(0, Self.maxEmergencies - g.emergencies)
+    }
+
+    func isOpen(_ now: Date = Date()) -> Bool {
+        (openUntil ?? .distantPast) > now
+    }
+
+    func today(_ now: Date = Date()) -> [WAEntry] {
+        let k = Stats.key(now)
+        return history.filter { Stats.key($0.at) == k }
+    }
+
+    /// Why only the emergency door opens it right now, or nil when a reason may open it.
+    func shut(_ now: Date = Date()) -> String? {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        let nowMin = (c.hour ?? 0) * 60 + (c.minute ?? 0)
+        if lockUntilMin > 0 && nowMin < lockUntilMin {
+            return "WhatsApp opens at \(Self.clock(lockUntilMin)). Mornings are yours."
+        }
+        if opensLeft(now) == 0 {
+            return "You used all \(maxOpens) opens today. WhatsApp opens again tomorrow."
+        }
+        return nil
+    }
+
+    static func clock(_ min: Int) -> String {
+        String(format: "%02d:%02d", min / 60, min % 60)
+    }
+
+    // MARK: - Recording
+
+    mutating func noteOpen(who: String, reason: String, unchecked: Bool, now: Date = Date()) {
+        roll(now)
+        opens += 1
+        reasons.append(String(reason.prefix(400)))
+        openUntil = now.addingTimeInterval(TimeInterval(allowMin * 60))
+        log(WAEntry(at: now, who: who, reason: reason, kind: "open", unchecked: unchecked))
+    }
+
+    mutating func noteEmergency(now: Date = Date()) {
+        roll(now)
+        emergencies += 1
+        openUntil = now.addingTimeInterval(TimeInterval(Self.emergencyMin * 60))
+        log(WAEntry(at: now, who: "", reason: "Emergency", kind: "emergency"))
+    }
+
+    mutating func noteRefused(who: String, reason: String, now: Date = Date()) {
+        roll(now)
+        log(WAEntry(at: now, who: who, reason: reason, kind: "refused"))
+    }
+
+    private mutating func log(_ e: WAEntry) {
+        history.append(e)
+        if history.count > 200 { history.removeFirst(history.count - 200) }
+    }
+
+    // MARK: - Strict mode
+
+    /// True when `self` lets WhatsApp open more easily than `old`. Strict mode refuses those.
+    func isLooser(than old: WAGate) -> Bool {
+        (old.on && !on) || maxOpens > old.maxOpens || allowMin > old.allowMin
+            || (old.lockUntilMin > 0 && (lockUntilMin == 0 || lockUntilMin < old.lockUntilMin))
+    }
+
+    // MARK: - The reason
+
+    static func words(_ text: String) -> [String] {
+        text.split(whereSeparator: \.isWhitespace).map(String.init)
+    }
+
+    /// A real sentence: five words, twenty letters, three different words. "aaaa aaaa aaaa" is not.
+    static func isRealSentence(_ text: String) -> Bool {
+        let w = words(text)
+        guard w.count >= minWords, text.trimmingCharacters(in: .whitespacesAndNewlines).count >= 20 else { return false }
+        let distinct = Set(w.map { $0.lowercased().trimmingCharacters(in: CharacterSet.letters.union(.decimalDigits).inverted) })
+        return distinct.count >= 3
+    }
+
+    /// Lower-case letters and digits only: "Ask Tom!" and "ask  tom" are the same words.
+    static func reasonWords(_ text: String) -> [String] {
+        text.lowercased()
+            .map { $0.isLetter || $0.isNumber ? $0 : " " }
+            .split(separator: " ")
+            .map(String.init)
+    }
+
+    /// The same reason again: identical once case and punctuation are gone, or so close that only a
+    /// word or two changed. Two honestly different reasons share too little to match.
+    static func sameReason(_ a: String, _ b: String) -> Bool {
+        let x = reasonWords(a), y = reasonWords(b)
+        guard !x.isEmpty, !y.isEmpty else { return false }
+        if x == y { return true }
+        let sx = Set(x), sy = Set(y)
+        guard sx.count >= 3, sy.count >= 3 else { return false }
+        let shared = sx.intersection(sy).count
+        return Double(shared) / Double(sx.count + sy.count - shared) >= 0.8
+    }
+
+    func timesUsed(_ reason: String, _ now: Date = Date()) -> Int {
+        var g = self
+        g.roll(now)
+        return g.reasons.filter { Self.sameReason($0, reason) }.count
+    }
+}
+
+extension ManagedSettingsStore.Name {
+    /// Its own store, so opening WhatsApp never touches the Instagram lock.
+    static let whatsapp = Self("focusBeltWhatsApp")
+}
+
+/// The Screen Time side of the gate. Called from the app, the lock screen buttons and the monitor
+/// that closes WhatsApp again when its time is up.
+enum WALock {
+    static var store: ManagedSettingsStore { ManagedSettingsStore(named: .whatsapp) }
+
+    /// Makes the system match what is saved. Safe to call any time: an open whose time ran out is
+    /// closed here too, so the app catches what the monitor missed.
+    static func sync(now: Date = Date()) {
+        let g = Vault.waGate
+        let tokens = Vault.waTokens
+        if g.on && !tokens.isEmpty && !g.isOpen(now) {
+            store.shield.applications = tokens
+        } else {
+            store.shield.applications = nil
+        }
+    }
+
+    /// Time is up (or he pressed "Lock it now").
+    static func lockNow() {
+        var g = Vault.waGate
+        g.openUntil = nil
+        Vault.waGate = g
+        sync()
+    }
+
+    static func isWhatsApp(_ token: ApplicationToken) -> Bool {
+        Vault.waTokens.contains(token)
+    }
+
+    static let bundleIDs: Set<String> = ["net.whatsapp.WhatsApp", "net.whatsapp.WhatsAppSMB"]
+}
