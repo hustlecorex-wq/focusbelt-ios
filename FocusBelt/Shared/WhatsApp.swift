@@ -183,10 +183,18 @@ struct WAGate: Codable, Equatable {
 
     /// Lower-case letters and digits only: "Ask Tom!" and "ask  tom" are the same words.
     static func reasonWords(_ text: String) -> [String] {
-        text.lowercased()
-            .map { $0.isLetter || $0.isNumber ? $0 : " " }
-            .split(separator: " ")
-            .map(String.init)
+        var out: [String] = []
+        var word = ""
+        for ch in text.lowercased() {
+            if ch.isLetter || ch.isNumber {
+                word.append(ch)
+            } else if !word.isEmpty {
+                out.append(word)
+                word = ""
+            }
+        }
+        if !word.isEmpty { out.append(word) }
+        return out
     }
 
     /// The same reason again: identical once case and punctuation are gone, or so close that only a
