@@ -117,15 +117,19 @@ struct WAGate: Codable, Equatable {
 
     /// Why only the emergency door opens it right now, or nil when a reason may open it.
     func shut(_ now: Date = Date()) -> String? {
-        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
-        let nowMin = (c.hour ?? 0) * 60 + (c.minute ?? 0)
-        if lockUntilMin > 0 && nowMin < lockUntilMin {
+        if beforeLock(now) {
             return "WhatsApp opens at \(Self.clock(lockUntilMin)). Mornings are yours."
         }
         if opensLeft(now) == 0 {
             return "You used all \(maxOpens) opens today. WhatsApp opens again tomorrow."
         }
         return nil
+    }
+
+    /// Still inside the morning lock.
+    func beforeLock(_ now: Date = Date()) -> Bool {
+        let c = Calendar.current.dateComponents([.hour, .minute], from: now)
+        return lockUntilMin > 0 && (c.hour ?? 0) * 60 + (c.minute ?? 0) < lockUntilMin
     }
 
     static func clock(_ min: Int) -> String {
@@ -246,8 +250,24 @@ enum WALock {
         sync()
     }
 
+    /// The picked WhatsApp, or a token the lock screen saw on WhatsApp's own bundle ID. The button
+    /// handler only gets the token, so both lists count.
     static func isWhatsApp(_ token: ApplicationToken) -> Bool {
-        Vault.waTokens.contains(token)
+        Vault.waTokens.contains(token) || (Vault.load("waSeenTokens", as: [ApplicationToken].self) ?? []).contains(token)
+    }
+
+    /// Called by the lock screen, which knows the bundle ID.
+    static func remember(_ token: ApplicationToken) {
+        var all = Vault.load("waSeenTokens", as: [ApplicationToken].self) ?? []
+        guard !all.contains(token) else { return }
+        all.append(token)
+        Vault.save("waSeenTokens", Array(all.suffix(4)))
+    }
+
+    /// When the Shortcuts automation last ran the gate intent. Set means the instant route works.
+    static var instantSeenAt: Date? {
+        get { Vault.load("waInstantSeen", as: Date.self) }
+        set { Vault.save("waInstantSeen", newValue) }
     }
 
     static let bundleIDs: Set<String> = ["net.whatsapp.WhatsApp", "net.whatsapp.WhatsAppSMB"]

@@ -19,11 +19,14 @@ name: FocusBelt
 options:
   bundleIdPrefix: com.mikolas
   deploymentTarget:
-    iOS: "18.0"
+    # 26: the WhatsApp gate's Shortcuts action starts in the background and only comes forward when
+    # the gate has work (App Intents supportedModes), so WhatsApp opening after a passed gate never
+    # loops back.
+    iOS: "26.0"
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.1.0"
+    MARKETING_VERSION: "1.2.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
@@ -79,6 +82,8 @@ targets:
       path: App/FocusBelt.entitlements
       properties:
         com.apple.developer.family-controls: true
+        # The "I need it" notification gets through a Focus mode and the summary.
+        com.apple.developer.usernotifications.time-sensitive: true
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.mikolas.focusbelt.shared
     settings:
@@ -137,6 +142,7 @@ targets:
       path: ShieldAction/FocusBeltShieldAction.entitlements
       properties:
         com.apple.developer.family-controls: true
+        com.apple.developer.usernotifications.time-sensitive: true
         keychain-access-groups:
           - $(AppIdentifierPrefix)com.mikolas.focusbelt.shared
     settings:

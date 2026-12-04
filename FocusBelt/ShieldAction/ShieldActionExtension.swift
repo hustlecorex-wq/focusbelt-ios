@@ -13,7 +13,7 @@ final class ShieldActionExtension: ShieldActionDelegate {
         }
         if WALock.isWhatsApp(application) {
             post(id: "open-wagate", title: "WhatsApp gate",
-                 body: "Tap to breathe and say who it is for. Then WhatsApp opens.", open: "wagate") { completionHandler(.close) }
+                 body: "Tap to open it. The breath starts at once.", open: "wagate") { completionHandler(.close) }
         } else if InstagramTokens.isInstagram(application) {
             post(id: "open-dms", title: "Your DMs are ready",
                  body: "Tap to open them in Focus Belt. No feed, no Reels.", open: "dms") { completionHandler(.close) }
@@ -37,7 +37,10 @@ final class ShieldActionExtension: ShieldActionDelegate {
         content.title = title
         content.body = body
         content.sound = nil
-        content.interruptionLevel = .active
+        // Time sensitive: it gets through a Focus mode and the notification summary, which is
+        // what made "I need it" look like it only closed the app.
+        content.interruptionLevel = .timeSensitive
+        content.relevanceScore = 1
         content.userInfo = ["open": open]
         let request = UNNotificationRequest(identifier: id, content: content,
                                             trigger: UNTimeIntervalNotificationTrigger(timeInterval: 0.1, repeats: false))

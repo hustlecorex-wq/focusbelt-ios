@@ -6,23 +6,28 @@ import UIKit
 
 // MARK: - The gate
 
-/// Drawn over everything when "I need it" is tapped on the WhatsApp lock screen, or Open WhatsApp
-/// here. A breath first, then who it is for and why, then the AI check. The emergency door sits
-/// at the bottom of every step.
+/// Drawn over everything when the automation runs, the notification is tapped, or Open is tapped
+/// here. One breath that starts the moment the screen is up, then who and why, then the AI check.
 struct GateView: View {
     @EnvironmentObject private var model: AppModel
+    @Environment(\.scenePhase) private var scenePhase
 
     enum Phase { case open, shut, breath, form, checking, emergency }
 
     @State private var phase: Phase = .breath
-    @State private var circle: CGFloat = 0.18
-    @State private var breathLabel = "Breathe in"
+    @State private var started = false
+    @State private var breathKey = 0
+    @State private var scale: CGFloat = Self.small
+    @State private var word = "Breathe in"
     @State private var person: WAPerson?
     @State private var someoneElse = false
     @State private var reason = ""
     @State private var error: String?
     @State private var countdown = WAGate.emergencyWait
     @FocusState private var typing: Bool
+
+    private static let small: CGFloat = 0.3
+    private static let ring: CGFloat = 300
 
     var body: some View {
         ZStack {
@@ -36,19 +41,44 @@ struct GateView: View {
             }
         }
         .preferredColorScheme(.dark)
-        .onAppear(perform: start)
+        // The breath starts when the screen is really up, not while the app is still coming forward.
+        .onAppear { if scenePhase == .active || model.demo != nil { start() } }
+        .onChange(of: scenePhase) { _, now in
+            guard now == .active else { return }
+            if !started { start() } else if phase == .breath { breathKey += 1 }
+        }
     }
 
     private func start() {
-        model.refresh()
+        started = true
+        if model.demo == nil { model.refresh() }
         let g = model.wa
+        if g.people.isEmpty { someoneElse = true }
         if g.isOpen() {
             phase = .open
         } else if g.shut() != nil {
             phase = .shut
         } else {
             phase = .breath
-            Task { await breathe() }
+            breathKey += 1
+        }
+        demo()
+    }
+
+    /// CI screenshots: freeze each step at a moment worth looking at.
+    private func demo() {
+        switch model.demo {
+        case "breath":
+            breathKey = 0
+            scale = 0.72
+        case "form":
+            phase = .form
+            person = model.wa.people.first
+            reason = "Reply to Sem about the edit he sent"
+        case "emergency":
+            countdown = 42
+            phase = .emergency
+        default: break
         }
     }
 
@@ -59,37 +89,45 @@ struct GateView: View {
             Spacer()
             ZStack {
                 Circle()
-                    .fill(RadialGradient(colors: [Theme.gold, Theme.ember, Theme.deep.opacity(0.6)],
-                                         center: .center, startRadius: 4, endRadius: 360))
-                    .frame(width: 720, height: 720)
-                    .scaleEffect(circle)
-                    .blur(radius: 6)
-                Text(breathLabel)
-                    .font(.system(size: 28, weight: .semibold))
-                    .foregroundStyle(.white)
-                    .shadow(color: .black.opacity(0.4), radius: 8)
+                    .fill(Theme.ember.opacity(0.09))
+                    .frame(width: Self.ring * scale, height: Self.ring * scale)
+                Circle()
+                    .stroke(Theme.ember, lineWidth: 1.5)
+                    .frame(width: Self.ring * scale, height: Self.ring * scale)
+                Text(word)
+                    .font(.system(size: 22, weight: .light))
+                    .foregroundStyle(Theme.text)
                     .contentTransition(.opacity)
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: Self.ring + 20, height: Self.ring + 20)
             Spacer()
-            Text("One breath before WhatsApp.")
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.dim)
-                .padding(.bottom, 40)
+            Button("Not now") { model.hideGate() }
+                .buttonStyle(LinkStyle())
+                .padding(.bottom, 24)
+        }
+        .task(id: breathKey) {
+            guard breathKey > 0, model.demo == nil else { return }
+            await breathe()
         }
     }
 
+    /// 4 s in, 1.5 s hold, 6 s out. The first frame already moves.
     private func breathe() async {
-        withAnimation(.easeInOut(duration: 4)) { circle = 1.0 }
-        try? await Task.sleep(nanoseconds: 4_000_000_000)
-        withAnimation { breathLabel = "Hold" }
-        try? await Task.sleep(nanoseconds: 1_500_000_000)
-        withAnimation { breathLabel = "Breathe out" }
-        withAnimation(.easeInOut(duration: 6)) { circle = 0.18 }
-        try? await Task.sleep(nanoseconds: 6_000_000_000)
+        word = "Breathe in"
+        withAnimation(.easeInOut(duration: 4)) { scale = 1 }
+        do {
+            try await Task.sleep(for: .seconds(4))
+            withAnimation(.easeInOut(duration: 0.3)) { word = "Hold" }
+            try await Task.sleep(for: .seconds(1.5))
+            withAnimation(.easeInOut(duration: 0.3)) { word = "Breathe out" }
+            withAnimation(.easeInOut(duration: 6)) { scale = Self.small }
+            try await Task.sleep(for: .seconds(6))
+        } catch {
+            return
+        }
         guard phase == .breath else { return }
-        withAnimation(.easeInOut(duration: 0.35)) { phase = .form }
-        try? await Task.sleep(nanoseconds: 400_000_000)
+        withAnimation(.easeInOut(duration: 0.3)) { phase = .form }
+        try? await Task.sleep(for: .milliseconds(350))
         typing = true
     }
 
@@ -100,95 +138,103 @@ struct GateView: View {
     private var ready: Bool { picked && WAGate.isRealSentence(reason) && phase == .form }
 
     private var formView: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 18) {
-                Text("Who is it for?")
-                    .font(.system(size: 28, weight: .bold))
-                    .foregroundStyle(Theme.text)
-                    .padding(.top, 24)
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Eyebrow("WhatsApp")
+                Spacer()
+                Text("\(model.wa.opensLeft()) of \(model.wa.maxOpens) left")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.faint)
+            }
+            .padding(.top, 14)
+
+            if !model.wa.people.isEmpty {
+                label("Who").padding(.top, 34)
                 FlowLayout(spacing: 8) {
                     ForEach(model.wa.people) { p in
-                        chip(p.name, on: person == p) {
+                        pill(p.name, on: person == p) {
                             person = p
                             someoneElse = false
                         }
                     }
-                    chip("Someone else", on: someoneElse) {
+                    pill("Someone else", on: someoneElse) {
                         person = nil
                         someoneElse = true
                     }
                 }
-                if model.wa.people.isEmpty {
-                    Text("Add the people you message most in Rules, and the gate opens straight into their chat.")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.faint)
-                }
-
-                Text("Why do you need it right now?")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                    .padding(.top, 6)
-                TextField("Reply to Sem about the VSL he sent", text: $reason, axis: .vertical)
-                    .lineLimit(3...6)
-                    .focused($typing)
-                    .font(.system(size: 17))
-                    .padding(14)
-                    .background(RoundedRectangle(cornerRadius: 16).fill(Color.white.opacity(0.07)))
-                    .disabled(phase == .checking)
-                HStack {
-                    Text("\(min(wordCount, 99)) of \(WAGate.minWords) words")
-                        .font(.system(size: 13, weight: .medium))
-                        .foregroundStyle(wordCount >= WAGate.minWords ? Theme.ok : Theme.faint)
-                    Spacer()
-                    Text("\(model.wa.opensLeft()) of \(model.wa.maxOpens) opens left · \(model.wa.allowMin) min")
-                        .font(.system(size: 13))
-                        .foregroundStyle(Theme.faint)
-                }
-                if let error {
-                    Label(error, systemImage: "hand.raised.fill")
-                        .font(.system(size: 15, weight: .medium))
-                        .foregroundStyle(Theme.warn)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-
-                Button {
-                    submit()
-                } label: {
-                    if phase == .checking {
-                        HStack(spacing: 10) {
-                            ProgressView().tint(.black)
-                            Text("Checking your reason")
-                        }
-                    } else {
-                        Text(person.map { "Open chat with \($0.name)" } ?? "Open WhatsApp")
-                    }
-                }
-                .buttonStyle(EmberButtonStyle())
-                .disabled(!ready)
-                .padding(.top, 4)
-
-                Button("Not now") { model.gateShown = false }
-                    .buttonStyle(GhostButtonStyle())
-                    .frame(maxWidth: .infinity)
-                    .disabled(phase == .checking)
-
-                emergencyLink
-                    .padding(.top, 18)
+                .padding(.top, 12)
             }
-            .padding(.horizontal, 22)
-            .padding(.bottom, 30)
+
+            label("Why now").padding(.top, 30)
+            TextField("Reply to Sem about the edit", text: $reason, axis: .vertical)
+                .lineLimit(1...4)
+                .focused($typing)
+                .font(.system(size: 22, weight: .light))
+                .foregroundStyle(Theme.text)
+                .padding(.vertical, 10)
+                .overlay(alignment: .bottom) {
+                    Rectangle()
+                        .fill(typing ? Theme.ember : Color.white.opacity(0.16))
+                        .frame(height: 1)
+                }
+                .disabled(phase == .checking)
+                .padding(.top, 6)
+            HStack(alignment: .top, spacing: 12) {
+                Text(error ?? "")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.warn)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+                Text("\(min(wordCount, 99))/\(WAGate.minWords)")
+                    .font(.system(size: 13, weight: .medium).monospacedDigit())
+                    .foregroundStyle(wordCount >= WAGate.minWords ? Theme.ok : Theme.faint)
+            }
+            .padding(.top, 10)
+
+            Spacer(minLength: 24)
+
+            Button {
+                submit()
+            } label: {
+                if phase == .checking {
+                    HStack(spacing: 10) {
+                        ProgressView().tint(.black)
+                        Text("Checking")
+                    }
+                } else {
+                    Text(person.map { "Open chat with \($0.name)" } ?? "Open WhatsApp")
+                }
+            }
+            .buttonStyle(EmberButtonStyle())
+            .disabled(!ready)
+            HStack {
+                Button("Not now") { model.hideGate() }
+                Spacer()
+                emergencyLink
+            }
+            .buttonStyle(LinkStyle())
+            .disabled(phase == .checking)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
         }
-        .scrollDismissesKeyboard(.interactively)
+        .padding(.horizontal, 24)
     }
 
-    private func chip(_ title: String, on: Bool, tap: @escaping () -> Void) -> some View {
+    private func label(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 13, weight: .medium))
+            .foregroundStyle(Theme.faint)
+    }
+
+    private func pill(_ title: String, on: Bool, tap: @escaping () -> Void) -> some View {
         Button(action: tap) {
             Text(title)
-                .font(.system(size: 15, weight: .semibold))
+                .font(.system(size: 15, weight: on ? .semibold : .regular))
                 .foregroundStyle(on ? .black : Theme.text)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 9)
-                .background(Capsule().fill(on ? AnyShapeStyle(Theme.ember) : AnyShapeStyle(Color.white.opacity(0.08))))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(Capsule().fill(on ? Theme.ember : .clear))
+                .overlay(Capsule().stroke(on ? Theme.ember : Color.white.opacity(0.18), lineWidth: 1))
         }
         .buttonStyle(.plain)
         .disabled(phase == .checking)
@@ -218,114 +264,103 @@ struct GateView: View {
     // MARK: Shut, open, emergency
 
     private var shutView: some View {
-        VStack(spacing: 18) {
+        let g = model.wa
+        let morning = g.beforeLock()
+        return VStack(spacing: 0) {
             Spacer()
-            Image(systemName: "moon.zzz.fill")
-                .font(.system(size: 54))
-                .foregroundStyle(Theme.ember)
-            Text("WhatsApp is shut")
-                .font(.system(size: 30, weight: .bold))
+            Text(morning ? "Shut until \(WAGate.clock(g.lockUntilMin))" : "No opens left")
+                .font(.system(size: 30, weight: .light))
                 .foregroundStyle(Theme.text)
-            Text(model.wa.shut() ?? "")
-                .font(.system(size: 16))
+            Text(morning ? "Mornings are yours." : "WhatsApp opens again tomorrow.")
+                .font(.system(size: 15))
                 .foregroundStyle(Theme.dim)
-                .multilineTextAlignment(.center)
+                .padding(.top, 10)
             Spacer()
-            Button("Close") { model.gateShown = false }
-                .buttonStyle(EmberButtonStyle())
+            Button("Close") { model.hideGate() }
+                .buttonStyle(GhostButtonStyle())
             emergencyLink
-                .padding(.bottom, 20)
+                .buttonStyle(LinkStyle())
+                .padding(.top, 16)
+                .padding(.bottom, 24)
         }
         .padding(.horizontal, 24)
     }
 
     private var openView: some View {
-        VStack(spacing: 18) {
+        VStack(spacing: 0) {
             Spacer()
-            Image(systemName: "lock.open.fill")
-                .font(.system(size: 50))
-                .foregroundStyle(Theme.ok)
-            Text("WhatsApp is open")
-                .font(.system(size: 30, weight: .bold))
+            Text("Open")
+                .font(.system(size: 30, weight: .light))
                 .foregroundStyle(Theme.text)
-            Text(Fmt.left(model.wa.openUntil ?? Date()) + ". Then it locks by itself.")
-                .font(.system(size: 16))
+            Text(Fmt.left(model.wa.openUntil ?? Date()) + ", then it locks")
+                .font(.system(size: 15))
                 .foregroundStyle(Theme.dim)
+                .padding(.top, 10)
             Spacer()
             Button("Back to WhatsApp") { model.reopenWhatsApp() }
                 .buttonStyle(EmberButtonStyle())
-            Button("Lock it now") {
-                model.lockWhatsAppNow()
-                model.gateShown = false
+            HStack {
+                Button("Lock now") {
+                    model.lockWhatsAppNow()
+                    model.hideGate()
+                }
+                Spacer()
+                Button("Close") { model.hideGate() }
             }
-            .buttonStyle(GhostButtonStyle())
-            Button("Close") { model.gateShown = false }
-                .buttonStyle(GhostButtonStyle())
-                .padding(.bottom, 20)
+            .buttonStyle(LinkStyle())
+            .padding(.top, 14)
+            .padding(.bottom, 24)
         }
         .padding(.horizontal, 24)
     }
 
     @ViewBuilder private var emergencyLink: some View {
-        let left = model.wa.emergenciesLeft()
-        if left > 0 {
-            Button {
+        if model.wa.emergenciesLeft() > 0 {
+            Button("Emergency") {
                 typing = false
                 countdown = WAGate.emergencyWait
                 withAnimation { phase = .emergency }
-            } label: {
-                Text("Emergency? Open it without a reason (\(left) left today)")
-                    .font(.system(size: 13, weight: .medium))
-                    .underline()
-                    .foregroundStyle(Theme.faint)
             }
-            .frame(maxWidth: .infinity)
-            .disabled(phase == .checking)
-        } else {
-            Text("No emergency opens left today. If it is urgent, they can call you.")
-                .font(.system(size: 13))
-                .foregroundStyle(Theme.faint)
-                .multilineTextAlignment(.center)
-                .frame(maxWidth: .infinity)
         }
     }
 
     private var emergencyView: some View {
-        VStack(spacing: 20) {
+        VStack(spacing: 0) {
             Spacer()
-            Text("Emergency door")
-                .font(.system(size: 28, weight: .bold))
-                .foregroundStyle(Theme.text)
-            Text("No AI, no reason. Wait one minute and WhatsApp opens for \(WAGate.emergencyMin) minutes. It is logged.")
-                .font(.system(size: 15))
-                .foregroundStyle(Theme.dim)
-                .multilineTextAlignment(.center)
             ZStack {
-                Circle().stroke(Color.white.opacity(0.08), lineWidth: 10)
+                Circle().stroke(Color.white.opacity(0.08), lineWidth: 1.5)
                 Circle()
                     .trim(from: 0, to: CGFloat(countdown) / CGFloat(WAGate.emergencyWait))
-                    .stroke(Theme.ember, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                    .stroke(Theme.ember, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                     .animation(.linear(duration: 1), value: countdown)
                 Text("\(countdown)")
-                    .font(.system(size: 54, weight: .bold, design: .rounded))
+                    .font(.system(size: 56, weight: .light).monospacedDigit())
                     .foregroundStyle(Theme.text)
                     .contentTransition(.numericText())
             }
-            .frame(width: 190, height: 190)
-            .padding(.vertical, 10)
+            .frame(width: 220, height: 220)
+            Text("Emergency")
+                .font(.system(size: 17))
+                .foregroundStyle(Theme.text)
+                .padding(.top, 32)
+            Text("No reason. Opens for \(WAGate.emergencyMin) minutes. \(model.wa.emergenciesLeft()) left today.")
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.faint)
+                .multilineTextAlignment(.center)
+                .padding(.top, 8)
             Spacer()
             Button("Cancel") {
                 withAnimation { phase = model.wa.shut() == nil ? .form : .shut }
             }
-            .buttonStyle(GhostButtonStyle())
+            .buttonStyle(LinkStyle())
             .padding(.bottom, 24)
         }
         .padding(.horizontal, 24)
         .task(id: phase) {
-            guard phase == .emergency else { return }
+            guard phase == .emergency, model.demo == nil else { return }
             while countdown > 0 {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                try? await Task.sleep(for: .seconds(1))
                 // Leaving the screen or Cancel stops the clock.
                 guard phase == .emergency, !Task.isCancelled else { return }
                 withAnimation { countdown -= 1 }
@@ -335,65 +370,160 @@ struct GateView: View {
     }
 }
 
+/// Plain text buttons: the gate has one real button per step.
+struct LinkStyle: ButtonStyle {
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.system(size: 15))
+            .foregroundStyle(Theme.dim)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.5 : (enabled ? 1 : 0.4))
+    }
+}
+
 // MARK: - Today
 
-/// WhatsApp on the Today tab: locked or open, opens left, and today's reasons.
+/// WhatsApp on the Today tab: opens left, one button, today's log, and what still needs setting up.
 struct WATodayCard: View {
     @EnvironmentObject private var model: AppModel
+    @State private var guide = false
 
     var body: some View {
-        Card(tint: model.waHolding ? nil : Theme.ember) {
+        Card {
             HStack {
-                Image(systemName: "message.fill").foregroundStyle(Theme.ember)
                 Eyebrow("WhatsApp")
                 Spacer()
                 if model.waHolding {
                     Text(model.wa.isOpen() ? "Open" : "Locked")
-                        .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(model.wa.isOpen() ? Theme.ok : Theme.ember)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(model.wa.isOpen() ? Theme.ok : Theme.faint)
                 }
             }
             if !model.waPicked {
-                Text("Lock WhatsApp behind a breath and a reason")
-                    .font(.system(size: 18, weight: .semibold))
+                Text("Lock WhatsApp behind one breath and a reason.")
+                    .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("It opens for \(model.wa.allowMin) minutes when you say who it is for and why. \(model.wa.maxOpens) opens a day, shut before \(WAGate.clock(model.wa.lockUntilMin)).")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.dim)
                 WAPickButton(title: "Pick WhatsApp")
             } else if !model.wa.on {
                 Text("The gate is off. WhatsApp opens freely.")
                     .font(.system(size: 15))
                     .foregroundStyle(Theme.dim)
-                Button("Switch the gate on") { model.updateWA { $0.on = true } }
+                Button("Switch it on") { model.updateWA { $0.on = true } }
                     .buttonStyle(GhostButtonStyle())
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(model.wa.opensLeft())")
-                        .font(.system(size: 44, weight: .bold, design: .rounded))
-                        .foregroundStyle(LinearGradient(colors: [Theme.gold, Theme.ember], startPoint: .top, endPoint: .bottom))
-                    Text("of \(model.wa.maxOpens) opens left today")
-                        .font(.system(size: 15, weight: .medium))
+                        .font(.system(size: 40, weight: .light, design: .rounded))
+                        .foregroundStyle(Theme.ember)
+                    Text("of \(model.wa.maxOpens) left today")
+                        .font(.system(size: 15))
                         .foregroundStyle(Theme.dim)
+                    Spacer()
+                    Button(model.wa.isOpen() ? "Back" : "Open") {
+                        if model.wa.isOpen() { model.reopenWhatsApp() } else { model.showGate() }
+                    }
+                    .buttonStyle(GhostButtonStyle())
                 }
                 if model.wa.isOpen(), let until = model.wa.openUntil {
-                    Text("Open: \(Fmt.left(until)).")
-                        .font(.system(size: 14))
+                    Text("Open, \(Fmt.left(until)).")
+                        .font(.system(size: 13))
                         .foregroundStyle(Theme.ok)
                 }
-                Button(model.wa.isOpen() ? "Back to WhatsApp" : "Open WhatsApp") {
-                    if model.wa.isOpen() { model.reopenWhatsApp() } else { model.gateShown = true }
+                if !model.notificationsOK {
+                    note("bell.slash", "I need it on the lock screen reaches you through a notification.", "Allow") {
+                        if model.notificationsDenied { model.openSettings() } else { model.askNotifications() }
+                    }
                 }
-                .buttonStyle(GhostButtonStyle())
+                if model.instantSeenAt == nil {
+                    note("bolt", "Make the gate open the moment you tap WhatsApp.", "Set up") { guide = true }
+                }
                 let today = model.wa.today()
                 if !today.isEmpty {
-                    Divider().overlay(Color.white.opacity(0.08))
-                    ForEach(Array(today.suffix(6).reversed().enumerated()), id: \.offset) { _, e in
+                    Divider().overlay(Color.white.opacity(0.07))
+                    ForEach(Array(today.suffix(4).reversed().enumerated()), id: \.offset) { _, e in
                         WAEntryRow(entry: e)
                     }
                 }
             }
         }
+        .sheet(isPresented: $guide) {
+            InstantGateSheet()
+                .presentationDetents([.large])
+        }
+    }
+
+    private func note(_ icon: String, _ text: String, _ action: String, _ tap: @escaping () -> Void) -> some View {
+        HStack(alignment: .center, spacing: 10) {
+            Image(systemName: icon)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.ember)
+                .frame(width: 18)
+            Text(text)
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.dim)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button(action, action: tap)
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(Theme.ember)
+        }
+    }
+}
+
+/// The one-time Shortcuts automation that makes the gate instant. iOS lets no app make it for him.
+struct InstantGateSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+
+    private let steps = [
+        "Open Shortcuts, tap Automation, then +.",
+        "Tap App, choose WhatsApp, keep Is Opened ticked.",
+        "Pick Run Immediately, switch Notify When Run off, tap Next.",
+        "Tap New Blank Automation, then Add Action.",
+        "Search Focus Belt, pick Open WhatsApp gate, tap Done.",
+    ]
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Make the gate instant")
+                .font(.system(size: 26, weight: .semibold))
+                .foregroundStyle(Theme.text)
+            Text("Then tapping WhatsApp opens the breath at once. No lock screen, no notification. Set it up once.")
+                .font(.system(size: 15))
+                .foregroundStyle(Theme.dim)
+                .padding(.top, 8)
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(Array(steps.enumerated()), id: \.offset) { i, step in
+                    HStack(alignment: .firstTextBaseline, spacing: 14) {
+                        Text("\(i + 1)")
+                            .font(.system(size: 15, weight: .medium).monospacedDigit())
+                            .foregroundStyle(Theme.ember)
+                            .frame(width: 14)
+                        Text(step)
+                            .font(.system(size: 16))
+                            .foregroundStyle(Theme.text)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .padding(.top, 28)
+            Text("The first time it runs, iOS may ask to let Focus Belt open. Tap Allow.")
+                .font(.system(size: 13))
+                .foregroundStyle(Theme.faint)
+                .padding(.top, 24)
+            Spacer(minLength: 20)
+            Button("Open Shortcuts") {
+                model.openShortcuts()
+                dismiss()
+            }
+            .buttonStyle(EmberButtonStyle())
+        }
+        .padding(24)
+        .padding(.top, 8)
+        .background(Theme.bg.ignoresSafeArea())
+        .preferredColorScheme(.dark)
     }
 }
 

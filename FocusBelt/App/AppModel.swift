@@ -24,12 +24,27 @@ final class AppModel: ObservableObject {
     @Published private(set) var waSelection = Locks.waSelection
     /// The WhatsApp gate, drawn over everything.
     @Published var gateShown = false
+    /// A new value starts the gate over (a new breath) even when it is already up.
+    @Published private(set) var gateRun = UUID()
+    @Published private(set) var instantSeenAt = WALock.instantSeenAt
+    /// Asked for while the app was still in the background: shown once the screen is up.
+    private var gateAskedAt: Date?
+    /// CI screenshots only: `-fbDemo today|breath|form|shut|open|emergency`. Never set on a phone.
+    let demo: String? = {
+        let a = ProcessInfo.processInfo.arguments
+        guard let i = a.firstIndex(of: "-fbDemo"), i + 1 < a.count else { return nil }
+        return a[i + 1]
+    }()
     /// A refused change, said once in an alert.
     @Published var refusal: String?
 
     private var bag = Set<AnyCancellable>()
 
     private init() {
+        if let demo {
+            wa = Self.demoGate(demo)
+            gateShown = demo != "today"
+        }
         screenTime = AuthorizationCenter.shared.authorizationStatus
         AuthorizationCenter.shared.$authorizationStatus
             .receive(on: DispatchQueue.main)
@@ -39,14 +54,15 @@ final class AppModel: ObservableObject {
 
     // MARK: - Derived
 
-    var screenTimeOK: Bool { screenTime == .approved }
+    var screenTimeOK: Bool { demo != nil || screenTime == .approved }
     var hasPick: Bool { !Locks.isEmpty(selection) }
-    var notificationsOK: Bool { notifications == .authorized || notifications == .provisional || notifications == .ephemeral }
+    var notificationsOK: Bool { demo != nil || notifications == .authorized || notifications == .provisional || notifications == .ephemeral }
     var safariOK: Bool { safariSeenAt != nil }
     var handleSet: Bool { !rules.myHandle.isEmpty }
     var holding: Bool { lockOn && hasPick && screenTimeOK }
     var setupDone: Bool { screenTimeOK && hasPick && lockOn }
-    var waPicked: Bool { !waSelection.applicationTokens.isEmpty }
+    var waPicked: Bool { demo != nil || !waSelection.applicationTokens.isEmpty }
+    var notificationsDenied: Bool { demo == nil && notifications == .denied }
     var waHolding: Bool { wa.on && waPicked && screenTimeOK }
 
     // MARK: - Refresh
@@ -59,9 +75,12 @@ final class AppModel: ObservableObject {
         stats = Vault.stats
         safariSeenAt = Vault.safariSeenAt
         waSelection = Locks.waSelection
-        var g = Vault.waGate
-        g.roll()
-        wa = g
+        instantSeenAt = WALock.instantSeenAt
+        if demo == nil {
+            var g = Vault.waGate
+            g.roll()
+            wa = g
+        }
         if strict.until != nil && !strict.active() {
             // Strict ran out: clear it so the no-delete rule lifts.
             Vault.strict = Strict()
@@ -166,6 +185,49 @@ final class AppModel: ObservableObject {
             wa = g
         }
         Locks.sync()
+        // "I need it" on the lock screen works through a notification: ask now, not when it is needed.
+        if !new.applicationTokens.isEmpty && notifications == .notDetermined { askNotifications() }
+    }
+
+    // MARK: - Showing the gate
+
+    /// The automation, the notification or the focusbelt://whatsapp link asked for the gate.
+    func requestGate() {
+        gateAskedAt = Date()
+        if UIApplication.shared.applicationState == .active {
+            showGate()
+        } else {
+            // Coming to the front right now: catch it once the screen is up.
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(600))
+                if gateAskedAt != nil && UIApplication.shared.applicationState == .active { showGate() }
+            }
+        }
+    }
+
+    /// Up at once, no slide: the breath is the first thing on screen.
+    func showGate() {
+        gateAskedAt = nil
+        gateRun = UUID()
+        gateShown = true
+    }
+
+    func hideGate() {
+        withAnimation(.easeOut(duration: 0.25)) { gateShown = false }
+    }
+
+    /// The app came to the front.
+    func sceneActive() {
+        refresh()
+        if let at = gateAskedAt, Date().timeIntervalSince(at) < 30 { showGate() }
+    }
+
+    func openSettings() {
+        if let url = URL(string: UIApplication.openNotificationSettingsURLString) { UIApplication.shared.open(url) }
+    }
+
+    func openShortcuts() {
+        if let url = URL(string: "shortcuts://") { UIApplication.shared.open(url) }
     }
 
     func updateWA(_ change: (inout WAGate) -> Void) {
@@ -225,7 +287,7 @@ final class AppModel: ObservableObject {
 
     /// Back into WhatsApp while its time is still running. Counts nothing.
     func reopenWhatsApp() {
-        gateShown = false
+        hideGate()
         openURL(nil)
     }
 
@@ -238,7 +300,7 @@ final class AppModel: ObservableObject {
     private func launch(minutes: Int, person: WAPerson?) {
         _ = WAClock.start(minutes: minutes, tokens: Vault.waTokens)
         WALock.sync()
-        gateShown = false
+        hideGate()
         openURL(person)
     }
 
@@ -249,6 +311,25 @@ final class AppModel: ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
             UIApplication.shared.open(url)
         }
+    }
+
+    /// What the CI screenshots show: three people, two opens used, today's log.
+    private static func demoGate(_ kind: String) -> WAGate {
+        var g = WAGate()
+        g.on = true
+        g.lockUntilMin = kind == "shut" ? 1439 : 0
+        g.people = [WAPerson(name: "Sem", phone: "31612345678"), WAPerson(name: "Mum", phone: "420777123456"),
+                    WAPerson(name: "Tom", phone: "420777000111")]
+        g.roll()
+        g.opens = 2
+        if kind == "open" { g.openUntil = Date().addingTimeInterval(7 * 60 + 20) }
+        let day = Calendar.current.startOfDay(for: Date())
+        g.history = [
+            WAEntry(at: day.addingTimeInterval(9 * 3600 + 12 * 60), who: "Sem", reason: "Reply to Sem about the edit he sent for Friday", kind: "open"),
+            WAEntry(at: day.addingTimeInterval(11 * 3600 + 40 * 60), who: "", reason: "Just checking if anyone wrote", kind: "refused"),
+            WAEntry(at: day.addingTimeInterval(13 * 3600 + 5 * 60), who: "Mum", reason: "Mum asked what time I am home tonight", kind: "open"),
+        ]
+        return g
     }
 
     private func refuse(_ text: String) {

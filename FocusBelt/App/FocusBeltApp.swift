@@ -17,11 +17,11 @@ struct FocusBeltApp: App {
                 .onOpenURL { url in
                     // focusbelt://dms, focusbelt://whatsapp (a Home Screen shortcut can open the gate)
                     if url.host == "dms" { model.tab = .dms }
-                    if url.host == "whatsapp" { model.gateShown = true }
+                    if url.host == "whatsapp" { model.requestGate() }
                 }
         }
         .onChange(of: phase) { _, newPhase in
-            if newPhase == .active { model.refresh() }
+            if newPhase == .active { model.sceneActive() }
         }
     }
 }
@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                                 withCompletionHandler completionHandler: @escaping () -> Void) {
         switch response.notification.request.content.userInfo["open"] as? String {
         case "dms": Task { @MainActor in AppModel.shared.tab = .dms }
-        case "wagate": Task { @MainActor in AppModel.shared.gateShown = true }
+        case "wagate": Task { @MainActor in AppModel.shared.requestGate() }
         default: break
         }
         completionHandler()
@@ -73,11 +73,16 @@ struct RootView: View {
             } else {
                 SetupView { withAnimation(.easeInOut(duration: 0.35)) { setupSeen = true } }
             }
+            // Drawn in place, not presented: no slide-up to wait for, and it is there the moment
+            // the app is, even on a cold start from the automation or the notification.
+            if model.gateShown {
+                GateView()
+                    .id(model.gateRun)
+                    .transition(.opacity)
+                    .zIndex(10)
+            }
         }
         .onAppear { model.refresh() }
-        .fullScreenCover(isPresented: $model.gateShown) {
-            GateView().environmentObject(model)
-        }
         .alert("Not now", isPresented: Binding(get: { model.refusal != nil }, set: { if !$0 { model.refusal = nil } })) {
             Button("OK", role: .cancel) {}
         } message: {

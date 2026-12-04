@@ -27,6 +27,7 @@ final class ShieldExtension: ShieldConfigurationDataSource {
 
     private func shield(for app: Application) -> ShieldConfiguration {
         if isWhatsApp(app) {
+            if let token = app.token { WALock.remember(token) }
             countOpen("whatsapp")
             return whatsApp()
         }
@@ -60,20 +61,19 @@ final class ShieldExtension: ShieldConfigurationDataSource {
         let g = Vault.waGate
         let line: String
         if let shut = g.shut() {
-            line = shut + " The emergency door still works: tap below."
+            line = shut + "\n\nEmergency? Tap I need it, then the notification."
         } else {
-            let left = g.opensLeft()
-            line = "Breathe, say who it is for and why, and it opens for \(g.allowMin) minutes. \(left) of \(g.maxOpens) opens left today."
+            line = "\(g.opensLeft()) of \(g.maxOpens) opens left today.\n\nTap I need it, then the notification."
         }
         return ShieldConfiguration(
             backgroundBlurStyle: .systemUltraThinMaterialDark,
-            backgroundColor: UIColor(red: 0.04, green: 0.035, blue: 0.03, alpha: 0.92),
+            backgroundColor: UIColor(red: 0.04, green: 0.035, blue: 0.03, alpha: 0.96),
             icon: icon(),
             title: ShieldConfiguration.Label(text: "WhatsApp is locked", color: .white),
-            subtitle: ShieldConfiguration.Label(text: line, color: UIColor(white: 0.7, alpha: 1)),
+            subtitle: ShieldConfiguration.Label(text: line, color: UIColor(white: 0.62, alpha: 1)),
             primaryButtonLabel: ShieldConfiguration.Label(text: "I need it", color: .black),
             primaryButtonBackgroundColor: Self.ember,
-            secondaryButtonLabel: ShieldConfiguration.Label(text: "Close", color: UIColor(white: 0.75, alpha: 1)))
+            secondaryButtonLabel: ShieldConfiguration.Label(text: "Close", color: UIColor(white: 0.62, alpha: 1)))
     }
 
     private func plain(title: String) -> ShieldConfiguration {
