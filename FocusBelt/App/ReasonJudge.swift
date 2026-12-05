@@ -1,7 +1,7 @@
 import Foundation
 
 /// The AI check on the reason, the same rules as the PC's Focus Guard (gate.js reasonPrompt) and
-/// the Android gate. Asked straight from the phone with the free Gemini key. No key, no network or
+/// the Android gate. Asked straight from the phone with Claude Haiku (Claude.swift). No key, no network or
 /// no answer lets the reason through: the gate never locks him out of a real message.
 enum ReasonJudge {
     enum Verdict {
@@ -12,7 +12,7 @@ enum ReasonJudge {
     static let fallback = "Say who you need to reach and why."
 
     static func check(who: String, reason: String) async -> Verdict {
-        guard Gemini.hasKey else { return .ok(unchecked: true) }
+        guard Claude.hasKey else { return .ok(unchecked: true) }
         let system =
             "You are the gate in front of WhatsApp for a person who is protecting his focus hours. To open WhatsApp " +
             "he must write why he needs it right now. Decide if that reason is real and specific. " +
@@ -37,7 +37,7 @@ enum ReasonJudge {
             "required": ["verdict", "confidence", "reason"],
         ]
         do {
-            let text = try await Gemini.ask(system: system, prompt: prompt, schema: schema)
+            let text = try await Claude.ask(system: system, prompt: prompt, schema: schema)
             guard let data = text.data(using: .utf8),
                   let v = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return .ok(unchecked: true) }
             let verdict = v["verdict"] as? String ?? ""

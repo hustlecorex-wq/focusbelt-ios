@@ -16,7 +16,7 @@
 #   APP_STORE_CONNECT_PRIVATE_KEY (the .p8), CERTIFICATE_PRIVATE_KEY (PEM key of
 #   the team's existing Apple Distribution certificate; the team is at its limit
 #   of three, so CI reuses one).
-#   GEMINI_API_KEY (every mode): the free Gemini key the WhatsApp gate checks reasons
+#   ANTHROPIC_API_KEY (every mode): the Claude key (his Console key, Haiku) the WhatsApp gate checks reasons
 #   with, baked into Info.plist by FocusBelt/postgen.sh. Never in git.
 # ---------------------------------------------------------------------------
 name: iOS
@@ -62,12 +62,12 @@ jobs:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: |
           fail() { echo "::error::PREFLIGHT: $1"; exit 1; }
           [ -n "$APP_STORE_CONNECT_ISSUER_ID" ] || fail "APP_STORE_CONNECT_ISSUER_ID is empty."
           [ -n "$APP_STORE_CONNECT_KEY_IDENTIFIER" ] || fail "APP_STORE_CONNECT_KEY_IDENTIFIER is empty."
-          [ -n "$GEMINI_API_KEY" ] || fail "GEMINI_API_KEY is empty: the gate would check no reason."
+          [ -n "$ANTHROPIC_API_KEY" ] || fail "ANTHROPIC_API_KEY is empty: the gate would check no reason."
           for v in APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY; do
             val="${!v}"
             printf '%s' "$val" | grep -q -- '-----BEGIN' || fail "$v is not a PEM key."
@@ -90,7 +90,7 @@ jobs:
           APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ secrets.APP_STORE_CONNECT_KEY_IDENTIFIER }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           RUN_NUMBER: ${{ github.run_number }}
         # The private repo's runs already uploaded Focus Belt builds up to the 20s. A build number
         # at or under that is not a newer build to TestFlight, so the mirror's run count starts at 100.
