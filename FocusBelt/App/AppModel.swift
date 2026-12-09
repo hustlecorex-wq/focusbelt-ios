@@ -345,6 +345,8 @@ final class AppModel: ObservableObject {
     // MARK: - Home only
 
     private func readPlace() {
+        // CI screenshots keep their fake home.
+        guard demo == nil else { return }
         let w = HomeWatch.shared
         location = w.authorization
         preciseLocation = w.precise
