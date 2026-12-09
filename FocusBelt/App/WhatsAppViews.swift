@@ -396,9 +396,10 @@ struct WATodayCard: View {
                 Eyebrow("WhatsApp")
                 Spacer()
                 if model.waHolding {
-                    Text(model.wa.isOpen() ? "Open" : "Locked")
+                    let free = model.waAway || model.wa.isOpen()
+                    Text(model.waAway ? "Away, free" : model.wa.isOpen() ? "Open" : "Locked")
                         .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(model.wa.isOpen() ? Theme.ok : Theme.faint)
+                        .foregroundStyle(free ? Theme.ok : Theme.faint)
                 }
             }
             if !model.waPicked {
@@ -412,6 +413,14 @@ struct WATodayCard: View {
                     .foregroundStyle(Theme.dim)
                 Button("Switch it on") { model.updateWA { $0.on = true } }
                     .buttonStyle(GhostButtonStyle())
+            } else if model.waAway {
+                Text("Away from home. WhatsApp opens freely.")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                Text("The lock comes back when you get home.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.dim)
+                homeNotes
             } else {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Text("\(model.wa.opensLeft())")
@@ -439,6 +448,7 @@ struct WATodayCard: View {
                 if model.instantSeenAt == nil {
                     note("bolt", "Make the gate open the moment you tap WhatsApp.", "Set up") { guide = true }
                 }
+                homeNotes
                 let today = model.wa.today()
                 if !today.isEmpty {
                     Divider().overlay(Color.white.opacity(0.07))
@@ -451,6 +461,17 @@ struct WATodayCard: View {
         .sheet(isPresented: $guide) {
             InstantGateSheet()
                 .presentationDetents([.large])
+        }
+    }
+
+    /// Home only: what it still needs.
+    @ViewBuilder private var homeNotes: some View {
+        if model.waHome == nil {
+            note("house", "Locked everywhere. Save your home and it locks only there.", "Set") { model.tab = .rules }
+        } else if !model.locationAlways {
+            note("location", "Allow location Always so WhatsApp unlocks the moment you leave home.", "Allow") {
+                model.askAlwaysLocation()
+            }
         }
     }
 
@@ -624,6 +645,9 @@ struct WARulesCard: View {
                     Text("Change").font(.system(size: 14, weight: .semibold))
                 }
             }
+            homeRows
+
+            Divider().overlay(Color.white.opacity(0.08))
             Text("Each open lasts \(model.wa.allowMin) minutes. The emergency door (one minute wait, \(WAGate.emergencyMin) minutes open, \(WAGate.maxEmergencies) a day) always works.")
                 .font(.system(size: 13))
                 .foregroundStyle(Theme.faint)
@@ -661,6 +685,51 @@ struct WARulesCard: View {
                 }
             }
             .presentationDetents([.medium])
+        }
+    }
+
+    /// Home only: where the lock runs.
+    @ViewBuilder private var homeRows: some View {
+        Divider().overlay(Color.white.opacity(0.08))
+        HStack {
+            row("Locked", model.waHome == nil ? "Everywhere" : "At home only")
+            Spacer()
+            if model.waHome != nil {
+                Text(model.waAway ? "Away now" : "Home now")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(model.waAway ? Theme.ok : Theme.faint)
+            }
+        }
+        Text(model.waHome == nil
+             ? "Save your home and WhatsApp locks only there. Away from home it opens freely."
+             : "Away from home WhatsApp opens freely. When the phone is not sure where you are, it counts as home.")
+            .font(.system(size: 13))
+            .foregroundStyle(Theme.dim)
+            .fixedSize(horizontal: false, vertical: true)
+        if let next = model.waNextHome {
+            HStack {
+                Text("New home counts from \(Fmt.until(next.from)).")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.faint)
+                Spacer()
+                Button("Cancel") { model.cancelHomeMove() }
+                    .font(.system(size: 14, weight: .semibold))
+            }
+        } else {
+            Button(model.findingHome ? "Finding you..." : model.waHome == nil ? "I'm home, save this place" : "Move home here") {
+                model.saveHomeHere()
+            }
+            .buttonStyle(GhostButtonStyle())
+            .disabled(model.findingHome)
+            if model.waHome != nil {
+                Text("A moved home counts after a day.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.faint)
+            }
+        }
+        if model.waHome != nil && !model.locationAlways {
+            Button("Allow location Always") { model.askAlwaysLocation() }
+                .font(.system(size: 14, weight: .semibold))
         }
     }
 

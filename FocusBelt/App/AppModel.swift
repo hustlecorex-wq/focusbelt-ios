@@ -1,4 +1,5 @@
 import Combine
+import CoreLocation
 import FamilyControls
 import Foundation
 import SwiftUI
@@ -27,6 +28,16 @@ final class AppModel: ObservableObject {
     /// A new value starts the gate over (a new breath) even when it is already up.
     @Published private(set) var gateRun = UUID()
     @Published private(set) var instantSeenAt = WALock.instantSeenAt
+    /// Home only: the saved home, a move waiting its day, and whether the phone is away right now.
+    @Published private(set) var waHome = WAWhere.home()
+    @Published private(set) var waNextHome = WAWhere.nextHome
+    @Published private(set) var waAway = false
+    @Published private(set) var location: CLAuthorizationStatus = .notDetermined
+    @Published private(set) var preciseLocation = true
+    /// Waiting for a position to save as home.
+    @Published private(set) var findingHome = false
+    /// "Save home" was tapped before location was allowed: carry on once it is.
+    private var homeAfterAuth = false
     /// Asked for while the app was still in the background: shown once the screen is up.
     private var gateAskedAt: Date?
     /// CI screenshots only: `-fbDemo today|breath|form|shut|open|emergency`. Never set on a phone.
@@ -42,8 +53,13 @@ final class AppModel: ObservableObject {
 
     private init() {
         if let demo {
-            wa = Self.demoGate(demo)
-            gateShown = demo != "today"
+            wa = Self.demoGate(demo == "away" || demo == "rules" ? "today" : demo)
+            gateShown = !["today", "away", "rules"].contains(demo)
+            if demo == "away" || demo == "rules" {
+                waHome = WAHome(lat: 50.0901, lon: 14.4004)
+                location = .authorizedAlways
+            }
+            if demo == "rules" { tab = .rules }
         }
         screenTime = AuthorizationCenter.shared.authorizationStatus
         AuthorizationCenter.shared.$authorizationStatus
@@ -64,6 +80,9 @@ final class AppModel: ObservableObject {
     var waPicked: Bool { demo != nil || !waSelection.applicationTokens.isEmpty }
     var notificationsDenied: Bool { demo == nil && notifications == .denied }
     var waHolding: Bool { wa.on && waPicked && screenTimeOK }
+    /// The geofence only wakes the app with Always: without it leaving home goes unnoticed until
+    /// the app is opened.
+    var locationAlways: Bool { location == .authorizedAlways }
 
     // MARK: - Refresh
 
@@ -80,6 +99,9 @@ final class AppModel: ObservableObject {
             var g = Vault.waGate
             g.roll()
             wa = g
+            readPlace()
+        } else {
+            waAway = demo == "away"
         }
         if strict.until != nil && !strict.active() {
             // Strict ran out: clear it so the no-delete rule lifts.
@@ -193,6 +215,11 @@ final class AppModel: ObservableObject {
 
     /// The automation, the notification or the focusbelt://whatsapp link asked for the gate.
     func requestGate() {
+        // Away from home WhatsApp is not locked: no breath, no open spent.
+        if demo == nil && WAWhere.away() {
+            openURL(nil)
+            return
+        }
         gateAskedAt = Date()
         if UIApplication.shared.applicationState == .active {
             showGate()
@@ -219,6 +246,8 @@ final class AppModel: ObservableObject {
     /// The app came to the front.
     func sceneActive() {
         refresh()
+        // A fresh position each time the app opens, also without Always.
+        if demo == nil && waHome != nil { HomeWatch.shared.requestFix() }
         if let at = gateAskedAt, Date().timeIntervalSince(at) < 30 { showGate() }
     }
 
@@ -309,6 +338,81 @@ final class AppModel: ObservableObject {
         guard let url = URL(string: link) else { return }
         // A moment for Screen Time to take the lock down before WhatsApp comes up.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
+            UIApplication.shared.open(url)
+        }
+    }
+
+    // MARK: - Home only
+
+    private func readPlace() {
+        let w = HomeWatch.shared
+        location = w.authorization
+        preciseLocation = w.precise
+        waHome = WAWhere.home()
+        waNextHome = WAWhere.nextHome
+        waAway = WAWhere.away()
+    }
+
+    /// Location permission changed, or the phone reached or left home.
+    func locationChanged() {
+        readPlace()
+        Locks.sync()
+        if homeAfterAuth && (location == .authorizedWhenInUse || location == .authorizedAlways) {
+            homeAfterAuth = false
+            saveHomeHere()
+        } else if location == .denied {
+            homeAfterAuth = false
+        }
+    }
+
+    /// Saves where the phone is as home. The first home counts at once, a moved one after a day.
+    func saveHomeHere() {
+        let w = HomeWatch.shared
+        switch w.authorization {
+        case .notDetermined:
+            homeAfterAuth = true
+            w.requestWhenInUse()
+            return
+        case .denied, .restricted:
+            refuse("Location is off for Focus Belt. Turn it on in Settings, then save home again.")
+            return
+        default:
+            break
+        }
+        guard w.precise else {
+            refuse("Precise Location is off for Focus Belt. Turn it on in Settings so home is exact.")
+            return
+        }
+        findingHome = true
+        w.requestFix { [weak self] loc in
+            Task { @MainActor in
+                guard let self else { return }
+                self.findingHome = false
+                guard let loc, loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 100 else {
+                    self.refuse("No exact position yet. Wait a moment and try again.")
+                    return
+                }
+                // A moved home shows on the Rules card with the day it starts to count.
+                WAWhere.setHome(WAHome(lat: loc.coordinate.latitude, lon: loc.coordinate.longitude))
+                w.refreshMonitoring()
+                self.locationChanged()
+                self.askAlwaysLocation(openSettings: false)
+            }
+        }
+    }
+
+    func cancelHomeMove() {
+        WAWhere.cancelMove()
+        readPlace()
+    }
+
+    /// iOS asks for Always only once. After that the switch is in Settings.
+    func askAlwaysLocation(openSettings: Bool = true) {
+        let asked = UserDefaults.standard.bool(forKey: "askedAlwaysLocation")
+        if location == .authorizedWhenInUse && !asked {
+            UserDefaults.standard.set(true, forKey: "askedAlwaysLocation")
+            HomeWatch.shared.requestAlways()
+        } else if openSettings, location != .authorizedAlways, let url = URL(string: UIApplication.openSettingsURLString) {
             UIApplication.shared.open(url)
         }
     }

@@ -5,7 +5,8 @@
 # (Android's accessibility service has no iPhone equivalent), so the same result is built from
 # three pieces:
 #   FocusBelt              the app: setup, rules, stats, and a DMs tab that is Instagram's own
-#                          website with the feed, Reels, Explore and Search blocked
+#                          website with the feed, Reels, Explore and Search blocked. Also the home
+#                          geofence: the WhatsApp lock holds only at home
 #   FocusBeltShield        the screen iOS draws over the locked Instagram app ("Open my DMs")
 #   FocusBeltShieldAction  what the lock screen buttons do (a notification that opens the DMs tab)
 #   FocusBeltSafari        Safari Web Extension: the same blocker on instagram.com in Safari,
@@ -26,7 +27,7 @@ options:
   createIntermediateGroups: true
 settings:
   base:
-    MARKETING_VERSION: "1.2.1"
+    MARKETING_VERSION: "1.3.0"
     CURRENT_PROJECT_VERSION: "1"
     SWIFT_VERSION: "5.0"
     TARGETED_DEVICE_FAMILY: "1"
@@ -78,6 +79,10 @@ targets:
         NSCameraUsageDescription: Instagram DMs can use the camera for photos and video calls.
         NSMicrophoneUsageDescription: Instagram DMs can use the microphone for voice notes and calls.
         NSPhotoLibraryUsageDescription: Instagram DMs can send photos from your library.
+        # WhatsApp is locked at home only: a geofence around home wakes the app when he leaves or
+        # comes back (no background mode needed for region monitoring).
+        NSLocationWhenInUseUsageDescription: Focus Belt uses your location to know if you are at home. WhatsApp is locked only there. Your position stays on this phone.
+        NSLocationAlwaysAndWhenInUseUsageDescription: Focus Belt checks in the background when you leave or reach home, so WhatsApp unlocks when you go out and locks again when you are back.
     entitlements:
       path: App/FocusBelt.entitlements
       properties:

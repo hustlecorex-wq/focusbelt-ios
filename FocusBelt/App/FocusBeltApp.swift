@@ -30,6 +30,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         UNUserNotificationCenter.current().delegate = self
+        // First: a leave-home or reach-home event may be what launched the app.
+        HomeWatch.shared.onChange = { Task { @MainActor in AppModel.shared.locationChanged() } }
+        HomeWatch.shared.boot()
         Locks.sync()
         return true
     }

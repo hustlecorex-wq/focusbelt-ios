@@ -235,7 +235,7 @@ enum WALock {
     static func sync(now: Date = Date()) {
         let g = Vault.waGate
         let tokens = Vault.waTokens
-        if g.on && !tokens.isEmpty && !g.isOpen(now) {
+        if g.on && !tokens.isEmpty && !g.isOpen(now) && WAWhere.locksHere(now) {
             store.shield.applications = tokens
         } else {
             store.shield.applications = nil
@@ -271,4 +271,83 @@ enum WALock {
     }
 
     static let bundleIDs: Set<String> = ["net.whatsapp.WhatsApp", "net.whatsapp.WhatsAppSMB"]
+}
+
+// MARK: - Home only
+
+/// A saved home: the centre of the circle where the WhatsApp lock holds.
+struct WAHome: Codable, Equatable {
+    var lat: Double
+    var lon: Double
+    /// Metres. Region monitoring is reliable from about 100 m, so the circle is a little wider.
+    static let radius: Double = 150
+}
+
+/// A moved home that only counts after a day: otherwise moving home is the way to switch the lock off.
+struct WAPendingHome: Codable, Equatable {
+    var home: WAHome
+    var from: Date
+}
+
+enum WAPlace: String, Codable { case home, away }
+
+struct WAPlaceFix: Codable, Equatable {
+    var place: WAPlace
+    var at: Date
+}
+
+/// Where the WhatsApp lock runs. With no home saved it holds everywhere (as before). Once a home is
+/// saved it holds only at home: away from home WhatsApp opens freely. Anything unsure (no position
+/// yet, location switched off) counts as home, so the lock never drops by accident. The place is
+/// worked out on the phone (geofence and location changes in the app) and never sent anywhere.
+enum WAWhere {
+    static let moveWait: TimeInterval = 24 * 3600
+
+    /// The home in force. A moved home whose day has passed takes over here.
+    static func home(_ now: Date = Date()) -> WAHome? {
+        if let next = nextHome, now >= next.from {
+            Vault.save("waHome", next.home)
+            Vault.save("waNextHome", nil as WAPendingHome?)
+            // The last place was judged against the old home.
+            Vault.save("waPlace", nil as WAPlaceFix?)
+            return next.home
+        }
+        return Vault.load("waHome", as: WAHome.self)
+    }
+
+    static var nextHome: WAPendingHome? {
+        Vault.load("waNextHome", as: WAPendingHome.self)
+    }
+
+    static var fix: WAPlaceFix? {
+        get { Vault.load("waPlace", as: WAPlaceFix.self) }
+        set { Vault.save("waPlace", newValue) }
+    }
+
+    /// The first home counts at once. A new one waits a day. Returns when it counts.
+    @discardableResult
+    static func setHome(_ h: WAHome, now: Date = Date()) -> Date {
+        guard home(now) != nil else {
+            Vault.save("waHome", h)
+            Vault.save("waNextHome", nil as WAPendingHome?)
+            fix = WAPlaceFix(place: .home, at: now)
+            return now
+        }
+        let from = now.addingTimeInterval(moveWait)
+        Vault.save("waNextHome", WAPendingHome(home: h, from: from))
+        return from
+    }
+
+    static func cancelMove() {
+        Vault.save("waNextHome", nil as WAPendingHome?)
+    }
+
+    /// True when the WhatsApp lock should hold where the phone is now.
+    static func locksHere(_ now: Date = Date()) -> Bool {
+        guard home(now) != nil else { return true }
+        return fix?.place != .away
+    }
+
+    /// Away from a saved home: WhatsApp is free.
+    static func away(_ now: Date = Date()) -> Bool { !locksHere(now) }
 }
