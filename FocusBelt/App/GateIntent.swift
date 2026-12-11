@@ -14,7 +14,7 @@ struct OpenWhatsAppGate: AppIntent {
     func perform() async throws -> some IntentResult {
         WALock.instantSeenAt = Date()
         let g = Vault.waGate
-        // Away from home WhatsApp is free: the automation lets it open untouched.
+        // Where WhatsApp is free: the automation lets it open untouched.
         guard g.on, !g.isOpen(), WAWhere.locksHere() else { return .result() }
         await AppModel.shared.requestGate()
         if systemContext.currentMode.canContinueInForeground {

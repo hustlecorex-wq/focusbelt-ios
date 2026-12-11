@@ -1,10 +1,10 @@
 import CoreLocation
 import Foundation
 
-/// Knows whether the phone is at home, for the WhatsApp lock (home only). Two sources, both of
-/// which wake the app even when it is closed: a geofence around home (enter / leave) and
-/// significant location changes (moves of about 500 m). Each event writes the place to the Vault and
-/// re-runs the WhatsApp lock, so leaving home takes it down and coming back puts it up again.
+/// Knows whether the phone is at home, at the gym or at school, for the WhatsApp lock. Two sources,
+/// both of which wake the app even when it is closed: a geofence around each place (enter / leave)
+/// and significant location changes (moves of about 500 m). Each event writes the place to the Vault
+/// and re-runs the WhatsApp lock, so leaving takes it down and coming back puts it up again.
 /// Same design as Morning Focus.
 final class HomeWatch: NSObject, CLLocationManagerDelegate {
     static let shared = HomeWatch()
@@ -43,32 +43,50 @@ final class HomeWatch: NSObject, CLLocationManagerDelegate {
         }
     }
 
-    /// Geofence around home, kept in step with the saved home. Leaves a matching region alone so an
-    /// event that relaunched the app is not dropped by a restart.
+    /// The places watched: the saved home, and the gym and school baked into the build.
+    private func circles() -> [(WAPlace, WACircle)] {
+        var out: [(WAPlace, WACircle)] = []
+        if let h = WAWhere.home() {
+            out.append((.home, WACircle(lat: h.lat, lon: h.lon, radius: WAHome.radius)))
+        }
+        for (place, key) in [(WAPlace.gym, "FBGym"), (WAPlace.school, "FBSchool")] {
+            if let c = WACircle(Bundle.main.object(forInfoDictionaryKey: key) as? String) {
+                out.append((place, c))
+            }
+        }
+        return out
+    }
+
+    /// One geofence per place, kept in step. Leaves a matching region alone so an event that
+    /// relaunched the app is not dropped by a restart.
     func refreshMonitoring() {
-        guard let home = WAWhere.home(),
+        let wanted = circles()
+        guard !wanted.isEmpty,
               manager.authorizationStatus == .authorizedAlways,
               CLLocationManager.isMonitoringAvailable(for: CLCircularRegion.self) else {
             for r in manager.monitoredRegions { manager.stopMonitoring(for: r) }
             manager.stopMonitoringSignificantLocationChanges()
             return
         }
-        let radius = min(WAHome.radius, manager.maximumRegionMonitoringDistance)
-        let center = CLLocationCoordinate2D(latitude: home.lat, longitude: home.lon)
-        let current = manager.monitoredRegions.first { $0.identifier == "home" } as? CLCircularRegion
-        let same = current.map {
-            abs($0.center.latitude - center.latitude) < 0.00001
-                && abs($0.center.longitude - center.longitude) < 0.00001
-                && abs($0.radius - radius) < 1
-        } ?? false
-        if !same {
-            for r in manager.monitoredRegions { manager.stopMonitoring(for: r) }
-            let region = CLCircularRegion(center: center, radius: radius, identifier: "home")
-            region.notifyOnEntry = true
-            region.notifyOnExit = true
-            manager.startMonitoring(for: region)
-        } else if let current {
-            manager.requestState(for: current)
+        for r in manager.monitoredRegions where !wanted.contains(where: { $0.0.rawValue == r.identifier }) {
+            manager.stopMonitoring(for: r)
+        }
+        for (place, c) in wanted {
+            let radius = min(c.radius, manager.maximumRegionMonitoringDistance)
+            let center = CLLocationCoordinate2D(latitude: c.lat, longitude: c.lon)
+            let current = manager.monitoredRegions.first { $0.identifier == place.rawValue } as? CLCircularRegion
+            if let current,
+               abs(current.center.latitude - center.latitude) < 0.00001,
+               abs(current.center.longitude - center.longitude) < 0.00001,
+               abs(current.radius - radius) < 1 {
+                manager.requestState(for: current)
+            } else {
+                // The same identifier replaces the old region.
+                let region = CLCircularRegion(center: center, radius: radius, identifier: place.rawValue)
+                region.notifyOnEntry = true
+                region.notifyOnExit = true
+                manager.startMonitoring(for: region)
+            }
         }
         manager.startMonitoringSignificantLocationChanges()
     }
@@ -76,6 +94,12 @@ final class HomeWatch: NSObject, CLLocationManagerDelegate {
     // MARK: - CLLocationManagerDelegate
 
     func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        // Location switched off: nothing is known any more, which counts as locked.
+        if manager.authorizationStatus == .denied || manager.authorizationStatus == .restricted {
+            WAWhere.inside = [:]
+            WAWhere.fix = nil
+            WALock.sync()
+        }
         refreshMonitoring()
         notify()
     }
@@ -85,17 +109,17 @@ final class HomeWatch: NSObject, CLLocationManagerDelegate {
     }
 
     func locationManager(_ manager: CLLocationManager, didEnterRegion region: CLRegion) {
-        record(.home)
+        record([region.identifier: true])
     }
 
     func locationManager(_ manager: CLLocationManager, didExitRegion region: CLRegion) {
-        record(.away)
+        record([region.identifier: false])
     }
 
     func locationManager(_ manager: CLLocationManager, didDetermineState state: CLRegionState, for region: CLRegion) {
         switch state {
-        case .inside: record(.home)
-        case .outside: record(.away)
+        case .inside: record([region.identifier: true])
+        case .outside: record([region.identifier: false])
         default: break
         }
     }
@@ -124,23 +148,30 @@ final class HomeWatch: NSObject, CLLocationManagerDelegate {
         w.forEach { $0(loc) }
     }
 
-    /// A raw fix only decides when it is clear: away needs the whole accuracy circle outside home,
-    /// home needs the point inside. Anything vaguer leaves the place as it was.
+    /// A raw fix only decides when it is clear: outside needs the whole accuracy circle out, inside
+    /// needs the point in. Anything vaguer leaves that place as it was.
     private func judge(_ loc: CLLocation) {
-        guard let home = WAWhere.home() else { return }
         guard loc.horizontalAccuracy >= 0, loc.horizontalAccuracy <= 200 else { return }
-        let d = loc.distance(from: CLLocation(latitude: home.lat, longitude: home.lon))
-        if d > WAHome.radius + loc.horizontalAccuracy {
-            record(.away)
-        } else if d <= WAHome.radius {
-            record(.home)
+        var seen: [String: Bool] = [:]
+        for (place, c) in circles() {
+            let d = loc.distance(from: CLLocation(latitude: c.lat, longitude: c.lon))
+            if d > c.radius + loc.horizontalAccuracy {
+                seen[place.rawValue] = false
+            } else if d <= c.radius {
+                seen[place.rawValue] = true
+            }
         }
+        if !seen.isEmpty { record(seen) }
     }
 
     /// A keychain write and a ManagedSettings write: milliseconds, well inside the time iOS gives a
     /// background relaunch for a location event.
-    private func record(_ place: WAPlace) {
-        guard WAWhere.home() != nil else { return }
+    private func record(_ seen: [String: Bool]) {
+        // First: reading the circles lets a moved home take over, which forgets the old answer.
+        let watched = circles().map(\.0)
+        let inside = WAWhere.inside.merging(seen) { _, new in new }
+        WAWhere.inside = inside
+        guard let place = WAWhere.place(from: inside, watched: watched) else { return }
         WAWhere.fix = WAPlaceFix(place: place, at: Date())
         WALock.sync()
         notify()

@@ -11,7 +11,20 @@ PLIST="App/Info.plist"
 
 if [ -z "${ANTHROPIC_API_KEY:-}" ]; then
   echo "postgen: ANTHROPIC_API_KEY not set, the app will let every reason through"
-  exit 0
+else
+  plutil -replace FBClaudeKey -string "$ANTHROPIC_API_KEY" "$PLIST"
+  echo "postgen: FBClaudeKey written"
 fi
-plutil -replace FBClaudeKey -string "$ANTHROPIC_API_KEY" "$PLIST"
-echo "postgen: FBClaudeKey written"
+
+# The gym (WhatsApp locked) and the school (WhatsApp free), each "lat,lon,radius in metres". Kept
+# in Actions secrets: they say where he is during the day, and the build mirror is public.
+for pair in FBGym:FB_GYM FBSchool:FB_SCHOOL; do
+  key="${pair%:*}"
+  var="${pair#*:}"
+  if [ -n "${!var:-}" ]; then
+    plutil -replace "$key" -string "${!var}" "$PLIST"
+    echo "postgen: $key written"
+  else
+    echo "postgen: $var not set, the app has no such place"
+  fi
+done

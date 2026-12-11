@@ -18,6 +18,8 @@
 #   of three, so CI reuses one).
 #   ANTHROPIC_API_KEY (every mode): the Claude key (his Console key, Haiku) the WhatsApp gate checks reasons
 #   with, baked into Info.plist by FocusBelt/postgen.sh. Never in git.
+#   FB_GYM, FB_SCHOOL (every mode): "lat,lon,radius" of the place WhatsApp is locked and the place
+#   it is free, baked in the same way.
 # ---------------------------------------------------------------------------
 name: iOS
 
@@ -63,11 +65,15 @@ jobs:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FB_GYM: ${{ secrets.FB_GYM }}
+          FB_SCHOOL: ${{ secrets.FB_SCHOOL }}
         run: |
           fail() { echo "::error::PREFLIGHT: $1"; exit 1; }
           [ -n "$APP_STORE_CONNECT_ISSUER_ID" ] || fail "APP_STORE_CONNECT_ISSUER_ID is empty."
           [ -n "$APP_STORE_CONNECT_KEY_IDENTIFIER" ] || fail "APP_STORE_CONNECT_KEY_IDENTIFIER is empty."
           [ -n "$ANTHROPIC_API_KEY" ] || fail "ANTHROPIC_API_KEY is empty: the gate would check no reason."
+          [ -n "$FB_GYM" ] || fail "FB_GYM is empty: WhatsApp would not lock at the gym."
+          [ -n "$FB_SCHOOL" ] || fail "FB_SCHOOL is empty: the school would not be free."
           for v in APP_STORE_CONNECT_PRIVATE_KEY CERTIFICATE_PRIVATE_KEY; do
             val="${!v}"
             printf '%s' "$val" | grep -q -- '-----BEGIN' || fail "$v is not a PEM key."
@@ -91,6 +97,8 @@ jobs:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           CERTIFICATE_PRIVATE_KEY: ${{ secrets.CERTIFICATE_PRIVATE_KEY }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          FB_GYM: ${{ secrets.FB_GYM }}
+          FB_SCHOOL: ${{ secrets.FB_SCHOOL }}
           RUN_NUMBER: ${{ github.run_number }}
         # The private repo's runs already uploaded Focus Belt builds up to the 20s. A build number
         # at or under that is not a newer build to TestFlight, so the mirror's run count starts at 100.

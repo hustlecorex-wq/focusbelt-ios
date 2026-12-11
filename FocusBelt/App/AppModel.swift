@@ -28,10 +28,11 @@ final class AppModel: ObservableObject {
     /// A new value starts the gate over (a new breath) even when it is already up.
     @Published private(set) var gateRun = UUID()
     @Published private(set) var instantSeenAt = WALock.instantSeenAt
-    /// Home only: the saved home, a move waiting its day, and whether the phone is away right now.
+    /// The saved home, a move waiting its day, where the phone is and whether WhatsApp is free there.
     @Published private(set) var waHome = WAWhere.home()
     @Published private(set) var waNextHome = WAWhere.nextHome
     @Published private(set) var waAway = false
+    @Published private(set) var waPlace: WAPlace?
     @Published private(set) var location: CLAuthorizationStatus = .notDetermined
     @Published private(set) var preciseLocation = true
     /// Waiting for a position to save as home.
@@ -215,7 +216,7 @@ final class AppModel: ObservableObject {
 
     /// The automation, the notification or the focusbelt://whatsapp link asked for the gate.
     func requestGate() {
-        // Away from home WhatsApp is not locked: no breath, no open spent.
+        // Where WhatsApp is not locked: no breath, no open spent.
         if demo == nil && WAWhere.away() {
             openURL(nil)
             return
@@ -247,7 +248,7 @@ final class AppModel: ObservableObject {
     func sceneActive() {
         refresh()
         // A fresh position each time the app opens, also without Always.
-        if demo == nil && waHome != nil { HomeWatch.shared.requestFix() }
+        if demo == nil { HomeWatch.shared.requestFix() }
         if let at = gateAskedAt, Date().timeIntervalSince(at) < 30 { showGate() }
     }
 
@@ -353,6 +354,7 @@ final class AppModel: ObservableObject {
         waHome = WAWhere.home()
         waNextHome = WAWhere.nextHome
         waAway = WAWhere.away()
+        waPlace = WAWhere.fix?.place
     }
 
     /// Location permission changed, or the phone reached or left home.

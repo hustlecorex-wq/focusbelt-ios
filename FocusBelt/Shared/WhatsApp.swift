@@ -273,7 +273,7 @@ enum WALock {
     static let bundleIDs: Set<String> = ["net.whatsapp.WhatsApp", "net.whatsapp.WhatsAppSMB"]
 }
 
-// MARK: - Home only
+// MARK: - Where it locks
 
 /// A saved home: the centre of the circle where the WhatsApp lock holds.
 struct WAHome: Codable, Equatable {
@@ -289,17 +289,38 @@ struct WAPendingHome: Codable, Equatable {
     var from: Date
 }
 
-enum WAPlace: String, Codable { case home, away }
+enum WAPlace: String, Codable { case home, gym, school, away }
+
+/// A circle on the map. The gym and the school come from the build as "lat,lon,radius", never
+/// from the source: this folder is copied to a public build mirror.
+struct WACircle: Equatable {
+    var lat: Double
+    var lon: Double
+    var radius: Double
+
+    init(lat: Double, lon: Double, radius: Double) {
+        self.lat = lat
+        self.lon = lon
+        self.radius = radius
+    }
+
+    init?(_ text: String?) {
+        let n = (text ?? "").split(separator: ",").compactMap { Double($0.trimmingCharacters(in: .whitespaces)) }
+        guard n.count == 3, n[2] > 0 else { return nil }
+        self.init(lat: n[0], lon: n[1], radius: n[2])
+    }
+}
 
 struct WAPlaceFix: Codable, Equatable {
     var place: WAPlace
     var at: Date
 }
 
-/// Where the WhatsApp lock runs. With no home saved it holds everywhere (as before). Once a home is
-/// saved it holds only at home: away from home WhatsApp opens freely. Anything unsure (no position
-/// yet, location switched off) counts as home, so the lock never drops by accident. The place is
-/// worked out on the phone (geofence and location changes in the app) and never sent anywhere.
+/// Where the WhatsApp lock runs: at home and at the gym. At school and everywhere else WhatsApp
+/// opens freely. With no home saved it holds everywhere except at school. Anything unsure (no
+/// position yet, location switched off) counts as locked, so the lock never drops by accident. The
+/// place is worked out on the phone (geofences and location changes in the app) and never sent
+/// anywhere.
 enum WAWhere {
     static let moveWait: TimeInterval = 24 * 3600
 
@@ -310,6 +331,7 @@ enum WAWhere {
             Vault.save("waNextHome", nil as WAPendingHome?)
             // The last place was judged against the old home.
             Vault.save("waPlace", nil as WAPlaceFix?)
+            inside[WAPlace.home.rawValue] = nil
             return next.home
         }
         return Vault.load("waHome", as: WAHome.self)
@@ -330,6 +352,7 @@ enum WAWhere {
         guard home(now) != nil else {
             Vault.save("waHome", h)
             Vault.save("waNextHome", nil as WAPendingHome?)
+            inside[WAPlace.home.rawValue] = true
             fix = WAPlaceFix(place: .home, at: now)
             return now
         }
@@ -342,12 +365,30 @@ enum WAWhere {
         Vault.save("waNextHome", nil as WAPendingHome?)
     }
 
-    /// True when the WhatsApp lock should hold where the phone is now.
-    static func locksHere(_ now: Date = Date()) -> Bool {
-        guard home(now) != nil else { return true }
-        return fix?.place != .away
+    /// What each circle last said: true inside, false outside, missing when not known yet.
+    static var inside: [String: Bool] {
+        get { Vault.load("waInside", as: [String: Bool].self) ?? [:] }
+        set { Vault.save("waInside", newValue) }
     }
 
-    /// Away from a saved home: WhatsApp is free.
+    /// Where the phone is, from what the watched circles said. Home and gym win over school, so a
+    /// circle that overlaps never opens the lock. Nil while it cannot tell: the last place stands.
+    static func place(from inside: [String: Bool], watched: [WAPlace]) -> WAPlace? {
+        for p in [WAPlace.home, .gym, .school] where watched.contains(p) && inside[p.rawValue] == true {
+            return p
+        }
+        return watched.allSatisfy { inside[$0.rawValue] == false } ? .away : nil
+    }
+
+    /// True when the WhatsApp lock should hold where the phone is now.
+    static func locksHere(_ now: Date = Date()) -> Bool {
+        switch fix?.place {
+        case .school: return false
+        case .away: return home(now) == nil
+        case .home, .gym, nil: return true
+        }
+    }
+
+    /// Somewhere WhatsApp is free.
     static func away(_ now: Date = Date()) -> Bool { !locksHere(now) }
 }

@@ -414,10 +414,10 @@ struct WATodayCard: View {
                 Button("Switch it on") { model.updateWA { $0.on = true } }
                     .buttonStyle(GhostButtonStyle())
             } else if model.waAway {
-                Text("Away from home. WhatsApp opens freely.")
+                Text(model.waPlace == .school ? "At school. WhatsApp opens freely." : "Out. WhatsApp opens freely.")
                     .font(.system(size: 17, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("The lock comes back when you get home.")
+                Text("The lock comes back at home and at the gym.")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.dim)
                 homeNotes
@@ -467,9 +467,9 @@ struct WATodayCard: View {
     /// Home only: what it still needs.
     @ViewBuilder private var homeNotes: some View {
         if model.waHome == nil {
-            note("house", "Locked everywhere. Save your home and it locks only there.", "Set") { model.tab = .rules }
+            note("house", "Locked everywhere. Save your home and it locks only there and at the gym.", "Set") { model.tab = .rules }
         } else if !model.locationAlways {
-            note("location", "Allow location Always so WhatsApp unlocks the moment you leave home.", "Allow") {
+            note("location", "Allow location Always so WhatsApp locks and unlocks as you move.", "Allow") {
                 model.askAlwaysLocation()
             }
         }
@@ -688,21 +688,21 @@ struct WARulesCard: View {
         }
     }
 
-    /// Home only: where the lock runs.
+    /// Where the lock runs.
     @ViewBuilder private var homeRows: some View {
         Divider().overlay(Color.white.opacity(0.08))
         HStack {
-            row("Locked", model.waHome == nil ? "Everywhere" : "At home only")
+            row("Locked", model.waHome == nil ? "All but school" : "Home and gym")
             Spacer()
             if model.waHome != nil {
-                Text(model.waAway ? "Away now" : "Home now")
+                Text(placeNow)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(model.waAway ? Theme.ok : Theme.faint)
             }
         }
         Text(model.waHome == nil
-             ? "Save your home and WhatsApp locks only there. Away from home it opens freely."
-             : "Away from home WhatsApp opens freely. When the phone is not sure where you are, it counts as home.")
+             ? "Save your home and WhatsApp locks only there and at the gym. At school it opens freely."
+             : "At school and out WhatsApp opens freely. When the phone is not sure where you are, it stays locked.")
             .font(.system(size: 13))
             .foregroundStyle(Theme.dim)
             .fixedSize(horizontal: false, vertical: true)
@@ -730,6 +730,14 @@ struct WARulesCard: View {
         if model.waHome != nil && !model.locationAlways {
             Button("Allow location Always") { model.askAlwaysLocation() }
                 .font(.system(size: 14, weight: .semibold))
+        }
+    }
+
+    private var placeNow: String {
+        switch model.waPlace {
+        case .gym: return "At the gym"
+        case .school: return "At school"
+        default: return model.waAway ? "Out now" : "Home now"
         }
     }
 
