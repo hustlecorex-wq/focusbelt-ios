@@ -396,6 +396,7 @@ struct RulesView: View {
                             .foregroundStyle(Theme.text)
                     }
                 }
+                UninstallLockCard()
                 appsCard
                 WARulesCard()
                 webCard
@@ -529,6 +530,58 @@ struct RulesView: View {
         .padding(.horizontal, 14)
         .frame(minHeight: 44)
         .background(RoundedRectangle(cornerRadius: 14).fill(Color.white.opacity(0.06)))
+    }
+}
+
+// MARK: - Uninstall lock
+
+struct UninstallLockCard: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var asking = false
+    @State private var steps = false
+
+    var body: some View {
+        Card(tint: model.uninstallLock ? Theme.ember : nil) {
+            Eyebrow("Uninstall lock")
+            if model.uninstallLock {
+                Label(model.screenTimeOK ? "On for good. No app can be deleted." : "Screen Time access is off, so apps can be deleted.",
+                      systemImage: model.screenTimeOK ? "lock.fill" : "exclamationmark.triangle.fill")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Theme.text)
+                if !model.screenTimeOK {
+                    Button("Allow again") { model.askScreenTime() }.buttonStyle(GhostButtonStyle())
+                }
+            } else {
+                Text("Stops this iPhone deleting apps, Focus Belt included. There is no button to turn it off again.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.dim)
+                Button("Lock for good") { asking = true }
+                    .buttonStyle(GhostButtonStyle())
+                    .disabled(!model.screenTimeOK)
+            }
+            DisclosureGroup(isExpanded: $steps) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Without this you can still switch Focus Belt off in Settings and delete it.")
+                    Text("1. Settings, Screen Time, Lock Screen Time Settings. Someone else types the passcode and keeps it. Skip the Apple Account recovery, or use theirs.")
+                    Text("2. Same screen, Content & Privacy Restrictions: turn it on. Under iTunes & App Store Purchases set Deleting Apps to Don't Allow.")
+                    Text("3. Check: turning Focus Belt off under Apps with Screen Time Access must ask for that passcode. Needs iOS 26.4 or later.")
+                    Text("Erasing the iPhone still removes everything. No app can stop that.")
+                }
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.dim)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 8)
+            } label: {
+                Text("Close the last way out").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+            }
+            .tint(Theme.dim)
+        }
+        .alert("Lock uninstalling for good?", isPresented: $asking) {
+            Button("Lock", role: .destructive) { model.lockUninstall() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("No app on this iPhone can be deleted while Focus Belt has Screen Time access. Updates still install.")
+        }
     }
 }
 

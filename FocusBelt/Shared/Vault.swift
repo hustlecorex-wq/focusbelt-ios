@@ -70,6 +70,13 @@ enum Vault {
         set { save("lockOn", newValue) }
     }
 
+    /// The permanent no-delete rule, separate from strict mode's end date. Only ever set, never
+    /// cleared by the app.
+    static var uninstallLock: Bool {
+        get { load("uninstallLock", as: Bool.self) ?? false }
+        set { save("uninstallLock", newValue) }
+    }
+
     static var stats: Stats {
         get { load("stats", as: Stats.self) ?? Stats() }
         set { save("stats", newValue) }

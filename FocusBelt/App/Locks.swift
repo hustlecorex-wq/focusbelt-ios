@@ -6,7 +6,7 @@ extension ManagedSettingsStore.Name {
     static let belt = Self("focusBelt")
 }
 
-/// The Screen Time side: which apps are locked, and the no-delete rule while strict mode runs.
+/// The Screen Time side: which apps are locked, and the no-delete rule.
 /// Once applied the settings live in the system and survive the app being closed or the phone
 /// restarting.
 enum Locks {
@@ -41,8 +41,9 @@ enum Locks {
             s.shield.applicationCategories = nil
             s.shield.webDomains = nil
         }
-        // Strict mode: no deleting apps, Focus Belt included. Same as the uninstall lock on Android.
-        s.application.denyAppRemoval = Vault.strict.active() ? true : nil
+        // The uninstall lock (for good) or strict mode (until its date): no deleting apps, Focus
+        // Belt included. iOS has no per-app form of this rule.
+        s.application.denyAppRemoval = Vault.uninstallLock || Vault.strict.active() ? true : nil
         WALock.sync()
     }
 
