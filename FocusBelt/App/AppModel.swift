@@ -18,7 +18,6 @@ final class AppModel: ObservableObject {
     @Published private(set) var rules = Vault.rules
     @Published private(set) var strict = Vault.strict
     @Published private(set) var lockOn = Vault.lockOn
-    @Published private(set) var uninstallLock = Vault.uninstallLock
     @Published private(set) var selection = Locks.selection
     @Published private(set) var stats = Vault.stats
     @Published private(set) var safariSeenAt = Vault.safariSeenAt
@@ -92,7 +91,6 @@ final class AppModel: ObservableObject {
         rules = Vault.rules
         strict = Vault.strict
         lockOn = Vault.lockOn
-        uninstallLock = Vault.uninstallLock
         selection = Locks.selection
         stats = Vault.stats
         safariSeenAt = Vault.safariSeenAt
@@ -107,7 +105,7 @@ final class AppModel: ObservableObject {
             waAway = demo == "away"
         }
         if strict.until != nil && !strict.active() {
-            // Strict ran out: clear it so the no-delete rule lifts.
+            // Strict ran out.
             Vault.strict = Strict()
             strict = Strict()
         }
@@ -186,14 +184,6 @@ final class AppModel: ObservableObject {
             Vault.lockOn = true
             lockOn = true
         }
-        Locks.sync()
-    }
-
-    /// One way on purpose: there is no call that takes it off again.
-    func lockUninstall() {
-        guard screenTimeOK, demo == nil else { return }
-        Vault.uninstallLock = true
-        uninstallLock = true
         Locks.sync()
     }
 

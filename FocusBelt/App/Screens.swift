@@ -36,7 +36,7 @@ struct SetupView: View {
 
                 Card {
                     StepRow(done: model.hasPick, title: "2. Pick Instagram",
-                            detail: "Search \"Instagram\" in the list and tick it. Add TikTok, or Chrome so Safari is the only way onto instagram.com, if you want those held too.")
+                            detail: "Search \"Instagram\" in the list and tick the app. instagram.com in your browser stays open.")
                     Button(model.hasPick ? "Change apps" : "Choose apps") {
                         draft = model.selection
                         picking = true
@@ -71,8 +71,8 @@ struct SetupView: View {
                 }
 
                 Card {
-                    StepRow(done: model.safariOK, title: "5. Safari extension",
-                            detail: "Optional. Same blocking on instagram.com in Safari, and YouTube Shorts open as normal videos.")
+                    StepRow(done: model.safariOK, title: "5. YouTube Shorts in Safari",
+                            detail: "Optional. YouTube Shorts open as normal videos.")
                     SafariSteps()
                 }
 
@@ -108,7 +108,7 @@ struct SafariSteps: View {
             ForEach(Array([
                 "Open Settings, then Apps, then Safari",
                 "Extensions, then Focus Belt: switch it on",
-                "Set instagram.com and youtube.com to Allow",
+                "Set youtube.com to Allow",
             ].enumerated()), id: \.offset) { i, line in
                 HStack(alignment: .top, spacing: 10) {
                     Text("\(i + 1)")
@@ -138,7 +138,6 @@ struct TodayView: View {
                 weekCard
                 strictCard
                 if model.lockOn && !model.screenTimeOK { brokenCard }
-                if !model.safariOK { safariCard }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 30)
@@ -155,7 +154,7 @@ struct TodayView: View {
                 .font(.system(size: 30, weight: .bold))
                 .foregroundStyle(Theme.text)
             Text(model.holding
-                 ? "Feed, Reels, Explore and Search are gone. Your DMs are one tap away."
+                 ? "The app is locked, the browser is not. Your DMs are one tap away."
                  : (model.hasPick ? "The lock is off. Switch it on in Rules." : "Pick Instagram in Rules to start."))
                 .font(.system(size: 15))
                 .foregroundStyle(Theme.dim)
@@ -243,7 +242,7 @@ struct TodayView: View {
                 Text("On until \(Fmt.until(until))")
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.text)
-                Text("\(Fmt.left(until)). No unlocking, no looser rules, no deleting apps.")
+                Text("\(Fmt.left(until)). No unlocking, no looser rules.")
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.dim)
                 Button("Add more time") { strictSheet = true }.buttonStyle(GhostButtonStyle())
@@ -267,16 +266,6 @@ struct TodayView: View {
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.dim)
             Button("Allow again") { model.askScreenTime() }.buttonStyle(GhostButtonStyle())
-        }
-    }
-
-    private var safariCard: some View {
-        Card {
-            Eyebrow("Safari")
-            Text("Hold instagram.com in Safari too")
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(Theme.text)
-            SafariSteps()
         }
     }
 }
@@ -396,14 +385,13 @@ struct RulesView: View {
                             .foregroundStyle(Theme.text)
                     }
                 }
-                UninstallLockCard()
                 appsCard
                 WARulesCard()
                 webCard
                 accountsCard
                 Card {
                     Eyebrow("Strict mode")
-                    Text("Locks every rule here, blocks unlocking Instagram and deleting apps until the time is up.")
+                    Text("Locks every rule here and blocks unlocking Instagram until the time is up.")
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.dim)
                     Button(model.strict.active() ? "Add more time" : "Start strict mode") { strictSheet = true }
@@ -412,7 +400,7 @@ struct RulesView: View {
                 }
                 Card {
                     HStack {
-                        Eyebrow("Safari extension")
+                        Eyebrow("YouTube Shorts in Safari")
                         Spacer()
                         Text(model.safariOK ? "Working" : "Not seen yet")
                             .font(.system(size: 12, weight: .semibold))
@@ -458,7 +446,7 @@ struct RulesView: View {
 
     private var webCard: some View {
         Card {
-            Eyebrow("Instagram in DMs and Safari")
+            Eyebrow("Instagram in the DMs tab")
             rule("Home feed", "Sends you to your DMs instead.", \.blockHome)
             rule("Reels tab", "The Reels button is dead.", \.blockReelsTab)
             rule("Reels from others", "Anyone not you or on your allowed list.", \.blockOtherReels)
@@ -533,58 +521,6 @@ struct RulesView: View {
     }
 }
 
-// MARK: - Uninstall lock
-
-struct UninstallLockCard: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var asking = false
-    @State private var steps = false
-
-    var body: some View {
-        Card(tint: model.uninstallLock ? Theme.ember : nil) {
-            Eyebrow("Uninstall lock")
-            if model.uninstallLock {
-                Label(model.screenTimeOK ? "On for good. No app can be deleted." : "Screen Time access is off, so apps can be deleted.",
-                      systemImage: model.screenTimeOK ? "lock.fill" : "exclamationmark.triangle.fill")
-                    .font(.system(size: 17, weight: .semibold))
-                    .foregroundStyle(Theme.text)
-                if !model.screenTimeOK {
-                    Button("Allow again") { model.askScreenTime() }.buttonStyle(GhostButtonStyle())
-                }
-            } else {
-                Text("Stops this iPhone deleting apps, Focus Belt included. There is no button to turn it off again.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.dim)
-                Button("Lock for good") { asking = true }
-                    .buttonStyle(GhostButtonStyle())
-                    .disabled(!model.screenTimeOK)
-            }
-            DisclosureGroup(isExpanded: $steps) {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Without this you can still switch Focus Belt off in Settings and delete it.")
-                    Text("1. Settings, Screen Time, Lock Screen Time Settings. Someone else types the passcode and keeps it. Skip the Apple Account recovery, or use theirs.")
-                    Text("2. Same screen, Content & Privacy Restrictions: turn it on. Under iTunes & App Store Purchases set Deleting Apps to Don't Allow.")
-                    Text("3. Check: turning Focus Belt off under Apps with Screen Time Access must ask for that passcode. Needs iOS 26.4 or later.")
-                    Text("Erasing the iPhone still removes everything. No app can stop that.")
-                }
-                .font(.system(size: 14))
-                .foregroundStyle(Theme.dim)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.top, 8)
-            } label: {
-                Text("Close the last way out").font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-            }
-            .tint(Theme.dim)
-        }
-        .alert("Lock uninstalling for good?", isPresented: $asking) {
-            Button("Lock", role: .destructive) { model.lockUninstall() }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text("No app on this iPhone can be deleted while Focus Belt has Screen Time access. Updates still install.")
-        }
-    }
-}
-
 // MARK: - Strict mode
 
 struct StrictSheet: View {
@@ -601,7 +537,7 @@ struct StrictSheet: View {
             Text(model.strict.active() ? "Add strict time" : "Strict mode")
                 .font(.system(size: 26, weight: .bold))
                 .foregroundStyle(Theme.text)
-            Text("Until it ends: Instagram stays locked, rules can only get stricter, and no app can be deleted. iOS keeps one way out you should know about: switching Focus Belt off in Settings, Screen Time. Focus Belt cannot block that.")
+            Text("Until it ends: Instagram stays locked and rules can only get stricter. iOS keeps one way out you should know about: switching Focus Belt off in Settings, Screen Time. Focus Belt cannot block that.")
                 .font(.system(size: 14))
                 .foregroundStyle(Theme.dim)
             ForEach(options, id: \.0) { opt in

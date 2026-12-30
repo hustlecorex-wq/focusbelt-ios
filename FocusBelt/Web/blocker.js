@@ -4,8 +4,8 @@
  * One file, two homes:
  *   - the app's DMs tab (a WKWebView), injected at document start in the page's own world,
  *     with the rules inlined as window.__FB_RULES and blocks reported to webkit.messageHandlers
- *   - the Safari extension, as a content script, with the rules fetched from the app through
- *     the extension's background page (browser.runtime.sendNativeMessage)
+ *   - the Safari extension (YouTube Shorts only, instagram.com is left alone there), with the
+ *     rules fetched from the app through the extension's background page
  *
  * Ported from the Chrome extension's content/instagram.js, which earned every rule here on real
  * Instagram. The short version of why it works the way it does:
@@ -47,6 +47,9 @@
     return null;
   })();
   const IN_APP = !EXT;
+
+  // Instagram in the browser stays open: only the app's own DMs tab holds it.
+  if (IS_IG && !IN_APP) return;
 
   const DEFAULTS = {
     myHandle: "",

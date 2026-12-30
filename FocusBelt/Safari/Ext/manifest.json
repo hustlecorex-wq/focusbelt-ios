@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Focus Belt",
-  "description": "Instagram without the feed, Reels, Explore and Search. Your DMs stay. YouTube Shorts open as normal videos.",
-  "version": "1.0",
+  "description": "YouTube Shorts open as normal videos.",
+  "version": "1.1",
   "icons": {
     "48": "icon-48.png",
     "96": "icon-96.png",
@@ -16,10 +16,10 @@
   "content_scripts": [
     {
       "js": ["blocker.js"],
-      "matches": ["*://*.instagram.com/*", "*://*.youtube.com/*"],
+      "matches": ["*://*.youtube.com/*"],
       "run_at": "document_start"
     }
   ],
   "permissions": ["nativeMessaging", "storage"],
-  "host_permissions": ["*://*.instagram.com/*", "*://*.youtube.com/*"]
+  "host_permissions": ["*://*.youtube.com/*"]
 }

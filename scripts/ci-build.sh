@@ -60,9 +60,22 @@ for raw in "${LIST[@]}"; do
             -destination "platform=iOS Simulator,name=$SIM" CODE_SIGNING_ALLOWED=NO test > "$LOG" 2>&1; then
         annotate "$LOG"
         tail -60 "$LOG"
-        exit 1
+        FAILED_TESTS=1
       fi
       ls -la "$OUT"
+      if [ "${SNAPSHOT_ECHO:-0}" = "1" ]; then
+        # Same markers as mode=screens, so scripts/screens-from-log.mjs reads them. Also after a
+        # failed test: the pictures say why.
+        for png in "$OUT"/*.png; do
+          [ -f "$png" ] || continue
+          name="$app-$(basename "$png" .png)"
+          sips -s format jpeg -s formatOptions 70 -Z 1100 "$png" --out "$OUT/$name.jpg" > /dev/null
+          echo "SCREEN-BEGIN $name"
+          base64 -i "$OUT/$name.jpg" | fold -w 120
+          echo "SCREEN-END $name"
+        done
+      fi
+      [ -z "${FAILED_TESTS:-}" ] || exit 1
       exit 0
     fi
 

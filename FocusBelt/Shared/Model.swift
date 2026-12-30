@@ -65,8 +65,8 @@ struct WebRules: Codable, Equatable {
     }
 }
 
-/// Strict mode: until the end date nothing can be loosened, the lock cannot be switched off and
-/// no app can be deleted. Same idea as Strict(on, untilMs) on Android.
+/// Strict mode: until the end date nothing can be loosened and the lock cannot be switched off.
+/// Same idea as Strict(on, untilMs) on Android.
 struct Strict: Codable, Equatable {
     var until: Date?
     var startedAt: Date?
